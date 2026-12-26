@@ -1,0 +1,697 @@
+#!/usr/bin/env python3
+"""img: generate and edit images through the credential proxy. Run `img <command> --help`."""
+import argparse
+import base64
+import datetime
+import hashlib
+import io
+import json
+import os
+import random
+import re
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+
+from PIL import Image, ImageDraw, ImageFont, ImageOps
+
+WORKFLOW_DIRS = ["/workspace/.agent/comfyui", "/usr/local/share/img/workflows"]
+TIMEOUT = 900
+MAX_BYTES = 80 * 1024 * 1024
+# name: (proxy credential variable, what it can do)
+BACKENDS = {
+    "openai": ("OPENAI_API_KEY", "generate edit mask"),
+    "google": ("GEMINI_API_KEY", "generate edit"),
+    "fal": ("FAL_KEY", "generate edit mask seed"),
+    "replicate": ("REPLICATE_API_TOKEN", "generate edit mask seed"),
+    "comfyui": (None, "generate edit mask seed negative"),
+}
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+class Fail(Exception):
+    pass
+
+
+def warn(msg):
+    print(f"img: warning: {msg}", file=sys.stderr)
+
+
+# --- configuration ---------------------------------------------------------
+
+def merge(a, b):
+    if isinstance(a, dict) and isinstance(b, dict):
+        return {k: merge(a.get(k), b[k]) if k in b else a[k] for k in {**a, **b}}
+    return b
+
+
+def load_config():
+    """img.json as merged by start.sh (base, type, agent); else the type's own copy."""
+    agent_dir = os.environ.get("PI_CODING_AGENT_DIR", "")
+    paths = ["/opt/piweb/pi.type/img.json", os.path.join(agent_dir, "img.json") if agent_dir else ""]
+    if os.environ.get("IMG_CONFIG"):
+        paths.append(os.environ["IMG_CONFIG"])
+    cfg = {}
+    for path in paths:
+        if path and os.path.isfile(path):
+            try:
+                with open(path, encoding="utf-8") as f:
+                    cfg = merge(cfg, json.load(f))
+            except (OSError, ValueError) as e:
+                raise Fail(f"cannot read config {path}: {e}")
+    return cfg
+
+
+def proxy_url(cfg):
+    return (os.environ.get("IMG_PROXY_URL") or cfg.get("proxy") or "http://llm-proxy:8080").rstrip("/")
+
+
+# --- HTTP ------------------------------------------------------------------
+
+def request(url, data=None, headers=None, method=None, timeout=TIMEOUT):
+    """(status, body bytes). HTTP errors are returned, not raised."""
+    req = urllib.request.Request(url, data=data, headers=headers or {}, method=method)
+    try:
+        with OPENER.open(req, timeout=timeout) as resp:
+            body = resp.read(MAX_BYTES + 1)
+            status = resp.status
+    except urllib.error.HTTPError as e:
+        return e.code, e.read(20000)
+    except (urllib.error.URLError, OSError) as e:
+        reason = getattr(e, "reason", e)
+        raise Fail(f"cannot reach {url.split('?')[0]}: {reason}. Is the llm-proxy service up?")
+    if len(body) > MAX_BYTES:
+        raise Fail("response is larger than the 80 MiB limit")
+    return status, body
+
+
+def configured(cfg, name):
+    """The proxy answers 404 for an unlisted path of a configured provider, 403 for any other. No upstream call."""
+    status, _ = request(f"{proxy_url(cfg)}/{name}/_probe", timeout=15)
+    return status != 403
+
+
+def how_to_configure(name):
+    if name == "comfyui":
+        return ("uncomment the comfyui line in config/llm-proxy/providers.conf, set your server's LAN address, "
+                "then run scripts/gen-compose and docker compose up -d")
+    return (f"add {BACKENDS[name][0]} to secrets/llm-proxy.env, "
+            "then run scripts/gen-compose and docker compose up -d")
+
+
+def call(cfg, name, path, payload=None, data=None, headers=None):
+    """A request to backend `name` through the proxy; returns parsed JSON."""
+    headers = dict(headers or {})
+    if payload is not None:
+        data = json.dumps(payload).encode()
+        headers["Content-Type"] = "application/json"
+    status, body = request(f"{proxy_url(cfg)}/{name}{path}", data=data, headers=headers)
+    if status >= 300:
+        raise Fail(f"{name} answered HTTP {status}: {body[:1500].decode('utf-8', 'replace').strip()}\n  "
+                   + hint(name, status))
+    try:
+        return json.loads(body)
+    except ValueError:
+        raise Fail(f"{name} did not answer with JSON: {body[:300]!r}")
+
+
+def hint(name, status):
+    if status == 401:
+        return f"the credential was refused: the owner must check {BACKENDS[name][0]} in secrets/llm-proxy.env"
+    if status == 403:
+        return "refused by the provider (account, billing or content policy)"
+    if status == 404:
+        return "check the model id; the proxy only forwards the paths listed in config/llm-proxy/providers.conf"
+    if status in (402, 429):
+        return "quota, billing or rate limit: wait, or ask the owner to check the account"
+    if status in (502, 504):
+        extra = " (ComfyUI must run with --listen and be reachable from the VM)" if name == "comfyui" else ""
+        return f"the proxy cannot reach the backend{extra}"
+    return "see the message above; check --model, --size and --option values"
+
+
+def multipart(fields, files):
+    """fields: {name: value}; files: [(name, filename, content type, bytes)]."""
+    boundary = uuid.uuid4().hex
+    out = io.BytesIO()
+    for name, value in fields.items():
+        out.write(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode())
+    for name, filename, ctype, content in files:
+        out.write(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"; filename="{filename}"\r\n'
+                  f'Content-Type: {ctype}\r\n\r\n'.encode())
+        out.write(content)
+        out.write(b"\r\n")
+    out.write(f"--{boundary}--\r\n".encode())
+    return out.getvalue(), {"Content-Type": f"multipart/form-data; boundary={boundary}"}
+
+
+def fetch_result(cfg, ref):
+    """Bytes of a result given as a data URI or a download link (no credential is sent)."""
+    if not isinstance(ref, str):
+        raise Fail(f"unexpected output from the backend: {ref!r}")
+    if ref.startswith("data:"):
+        return base64.b64decode(ref.split(",", 1)[1])
+    if not (ref.startswith("https://") or ref.startswith(proxy_url(cfg) + "/")):
+        raise Fail(f"refusing to download a result from {ref[:200]!r}")
+    status, body = request(ref, headers={"User-Agent": "piweb-img"})
+    if status != 200:
+        raise Fail(f"downloading the result failed with HTTP {status}")
+    return body
+
+
+# --- images ----------------------------------------------------------------
+
+def open_image(path):
+    try:
+        im = Image.open(path)
+        im.load()
+    except (OSError, ValueError) as e:
+        raise Fail(f"cannot read image {path}: {e}")
+    return ImageOps.exif_transpose(im)
+
+
+def png_bytes(im):
+    if im.mode not in ("RGB", "RGBA", "L"):
+        im = im.convert("RGBA")
+    out = io.BytesIO()
+    im.save(out, "PNG")
+    return out.getvalue()
+
+
+def data_uri(content):
+    return "data:image/png;base64," + base64.b64encode(content).decode()
+
+
+def load_inputs(job):
+    """PNG bytes of the input images, and the mask (white = change)."""
+    images = [open_image(p) for p in job["inputs"]]
+    mask = None
+    if job["mask"]:
+        mask = open_image(job["mask"]).convert("L")
+        if mask.size != images[0].size:
+            raise Fail(f"mask is {mask.size[0]}x{mask.size[1]} but the image is "
+                       f"{images[0].size[0]}x{images[0].size[1]}; they must match")
+    return [png_bytes(i) for i in images], mask
+
+
+def parse_size(text):
+    m = re.fullmatch(r"(\d{2,5})x(\d{2,5})", text or "")
+    if not m:
+        raise Fail(f"--size must be WIDTHxHEIGHT, got {text!r}")
+    return int(m.group(1)), int(m.group(2))
+
+
+def aspect(width, height, choices="1:1 2:3 3:2 3:4 4:3 4:5 5:4 9:16 16:9 21:9"):
+    def ratio(c):
+        a, b = c.split(":")
+        return int(a) / int(b)
+    return min(choices.split(), key=lambda c: abs(ratio(c) - width / height))
+
+
+# --- backends: each returns a list of (image bytes, seed or None) ----------
+
+def seeds(job):
+    base = job["seed"] if job["seed"] is not None else random.randrange(1, 2**31 - job["n"])
+    return [base + i for i in range(job["n"])]
+
+
+def run_openai(cfg, job):
+    fields = {"model": job["model"], "prompt": job["prompt"], "n": job["n"], "output_format": "png"}
+    if job["size"]:
+        fields["size"] = job["size"]
+    if job["quality"]:
+        fields["quality"] = job["quality"]
+    fields.update(job["options"])
+    if not job["inputs"]:
+        res = call(cfg, "openai", "/images/generations", payload=fields)
+    else:
+        images, mask = load_inputs(job)
+        files = [("image[]", f"image{i}.png", "image/png", c) for i, c in enumerate(images)]
+        if mask is not None:
+            # OpenAI edits where the mask is transparent.
+            alpha = Image.new("RGBA", mask.size, (0, 0, 0, 255))
+            alpha.putalpha(ImageOps.invert(mask))
+            files.append(("mask", "mask.png", "image/png", png_bytes(alpha)))
+        data, headers = multipart(fields, files)
+        res = call(cfg, "openai", "/images/edits", data=data, headers=headers)
+    return [(base64.b64decode(d["b64_json"]) if d.get("b64_json") else fetch_result(cfg, d.get("url")), None)
+            for d in res.get("data", [])]
+
+
+def run_google(cfg, job):
+    parts = [{"inline_data": {"mime_type": "image/png", "data": base64.b64encode(c).decode()}}
+             for c in load_inputs(job)[0]]
+    parts.append({"text": job["prompt"]})
+    gen = {"responseModalities": ["TEXT", "IMAGE"]}
+    if job["size"]:
+        w, h = parse_size(job["size"])
+        gen["imageConfig"] = {"aspectRatio": aspect(w, h)}
+        if max(w, h) > 1536:
+            gen["imageConfig"]["imageSize"] = "4K" if max(w, h) > 3000 else "2K"
+    gen.update(job["options"])
+    out = []
+    model = urllib.parse.quote(job["model"], safe="-._")
+    for _ in range(job["n"]):
+        res = call(cfg, "google", f"/models/{model}:generateContent",
+                   payload={"contents": [{"parts": parts}], "generationConfig": gen})
+        cand = (res.get("candidates") or [{}])[0]
+        got = cand.get("content", {}).get("parts", [])
+        found = [p["inlineData"]["data"] for p in got if p.get("inlineData") and not p.get("thought")]
+        if not found:
+            why = res.get("promptFeedback", {}).get("blockReason") or cand.get("finishReason")
+            text = " ".join(p.get("text", "") for p in got)
+            raise Fail(f"google returned no image ({why}): {text[:500]}")
+        out.append((base64.b64decode(found[-1]), None))
+    return out
+
+
+def run_fal(cfg, job):
+    images, mask = load_inputs(job)
+    model = job["model"].strip("/")
+    out = []
+    for seed in seeds(job):
+        body = {"prompt": job["prompt"], "seed": seed, "num_images": 1, "sync_mode": True, "output_format": "png"}
+        if images:
+            body["image_url"] = data_uri(images[0])
+            if job["strength"] is not None:
+                body["strength"] = job["strength"]
+        if mask is not None:
+            body["mask_url"] = data_uri(png_bytes(mask))
+        if job["size"] and not images:
+            w, h = parse_size(job["size"])
+            body["image_size"] = {"width": w, "height": h}
+        body.update(job["options"])
+        res = call(cfg, "fal", f"/{model}", payload=body)
+        if any(res.get("has_nsfw_concepts") or []):
+            warn("fal flagged the result as unsafe content; it may be blank")
+        found = res.get("images") or ([res["image"]] if res.get("image") else [])
+        if not found:
+            raise Fail(f"fal returned no image: {json.dumps(res)[:500]}")
+        out.extend((fetch_result(cfg, i.get("url")), res.get("seed", seed)) for i in found)
+    return out
+
+
+def replicate_file(cfg, content):
+    """Small files go inline as data URIs; larger ones through the files API."""
+    if len(content) <= 256 * 1024:
+        return data_uri(content)
+    data, headers = multipart({}, [("content", "input.png", "image/png", content)])
+    return call(cfg, "replicate", "/files", data=data, headers=headers)["urls"]["get"]
+
+
+def run_replicate(cfg, job):
+    images, mask = load_inputs(job)
+    model, _, version = job["model"].partition(":")
+    if not re.fullmatch(r"[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+", model):
+        raise Fail(f"replicate model must be owner/name[:version], got {job['model']!r}")
+    inputs = {"prompt": job["prompt"], "output_format": "png"}
+    if images:
+        inputs["image"] = replicate_file(cfg, images[0])
+        if job["strength"] is not None:
+            inputs["prompt_strength"] = job["strength"]
+    elif job["size"]:
+        inputs["aspect_ratio"] = aspect(*parse_size(job["size"]))
+    if mask is not None:
+        inputs["mask"] = replicate_file(cfg, png_bytes(mask))
+    inputs.update(job["options"])
+    out = []
+    for seed in seeds(job):
+        body = {"input": {**inputs, "seed": seed}}
+        path = f"/models/{model}/predictions"
+        if version:
+            body["version"] = version
+            path = "/predictions"
+        res = call(cfg, "replicate", path, payload=body, headers={"Prefer": "wait=60"})
+        deadline = time.monotonic() + TIMEOUT
+        while res.get("status") not in ("succeeded", "failed", "canceled"):
+            if time.monotonic() > deadline:
+                raise Fail(f"replicate prediction {res.get('id')} did not finish in {TIMEOUT}s")
+            time.sleep(2)
+            pid = urllib.parse.quote(str(res.get("id")), safe="")
+            res = call(cfg, "replicate", f"/predictions/{pid}")
+        if res["status"] != "succeeded":
+            raise Fail(f"replicate prediction {res['status']}: {res.get('error')}")
+        output = res.get("output")
+        found = output if isinstance(output, list) else [output]
+        out.extend((fetch_result(cfg, ref), seed) for ref in found)
+    return out
+
+
+def find_workflow(name):
+    if os.path.sep in name or name.endswith(".json"):
+        candidates = [name]
+    else:
+        candidates = [os.path.join(d, name + ".json") for d in
+                      [os.environ.get("IMG_WORKFLOW_DIR", "")] + WORKFLOW_DIRS if d]
+    for path in candidates:
+        if os.path.isfile(path):
+            try:
+                with open(path, encoding="utf-8") as f:
+                    return json.load(f)
+            except (OSError, ValueError) as e:
+                raise Fail(f"workflow {path} is not valid JSON: {e}")
+    raise Fail(f"no workflow {name!r}; looked at: {', '.join(candidates)}")
+
+
+def substitute(node, values):
+    """Replace %name% in every string; a string that is only a placeholder keeps the value's type."""
+    if isinstance(node, dict):
+        return {k: substitute(v, values) for k, v in node.items()}
+    if isinstance(node, list):
+        return [substitute(v, values) for v in node]
+    if not isinstance(node, str):
+        return node
+
+    def value(name):
+        if name not in values:
+            return f"%{name}%"
+        if values[name] is None:
+            raise Fail(f"the workflow needs %{name}%: pass it (see img --help) or set it in the workflow")
+        return values[name]
+
+    whole = re.fullmatch(r"%([a-z_]+)%", node)
+    if whole:
+        return value(whole.group(1))
+    return re.sub(r"%([a-z_]+)%", lambda m: str(value(m.group(1))), node)
+
+
+def run_comfyui(cfg, job):
+    graph = find_workflow(job["workflow"])
+    text = json.dumps(graph)
+    width, height = parse_size(job["size"] or "1024x1024")
+    values = {"prompt": job["prompt"], "negative": job["negative"] or "", "width": width, "height": height,
+              "strength": job["strength"] if job["strength"] is not None else 0.6,
+              "image": None, "mask": None, "model": job["model"]}
+    images, mask = load_inputs(job)
+    uploads = ([("image", images[0])] if images else []) + ([("mask", png_bytes(mask))] if mask is not None else [])
+    for key, _ in uploads:
+        if f"%{key}%" not in text:
+            raise Fail(f"workflow {job['workflow']!r} has no %{key}% placeholder; choose another with --workflow")
+    if not values["model"] and "%model%" in text:
+        info = call(cfg, "comfyui", "/object_info/CheckpointLoaderSimple")
+        try:
+            values["model"] = info["CheckpointLoaderSimple"]["input"]["required"]["ckpt_name"][0][0]
+        except (KeyError, IndexError, TypeError):
+            raise Fail("the ComfyUI server lists no checkpoint: add one there, or pass --model")
+    job["model"] = values["model"]
+    for key, content in uploads:
+        name = f"piweb-{hashlib.sha256(content).hexdigest()[:16]}.png"
+        data, headers = multipart({"overwrite": "true"}, [("image", name, "image/png", content)])
+        res = call(cfg, "comfyui", "/upload/image", data=data, headers=headers)
+        values[key] = f"{res['subfolder']}/{res['name']}" if res.get("subfolder") else res["name"]
+    out = []
+    for seed in seeds(job):
+        prompt = substitute(graph, {**values, "seed": seed})
+        for nid, override in job["options"].items():
+            if nid not in prompt or not isinstance(override, dict):
+                raise Fail('for comfyui, --option is NODE_ID={"input": value} for a node of the workflow')
+            prompt[nid].setdefault("inputs", {}).update(override)
+        res = call(cfg, "comfyui", "/prompt", payload={"prompt": prompt, "client_id": uuid.uuid4().hex})
+        if res.get("node_errors"):
+            raise Fail(f"ComfyUI rejected the workflow: {json.dumps(res['node_errors'])[:1000]}")
+        prompt_id = str(res.get("prompt_id"))
+        pid = urllib.parse.quote(prompt_id, safe="")
+        deadline = time.monotonic() + TIMEOUT
+        while True:
+            entry = call(cfg, "comfyui", f"/history/{pid}").get(prompt_id)
+            if entry:
+                break
+            if time.monotonic() > deadline:
+                raise Fail(f"ComfyUI prompt {pid} did not finish in {TIMEOUT}s")
+            time.sleep(1)
+        if entry.get("status", {}).get("status_str") == "error":
+            raise Fail(f"ComfyUI failed: {json.dumps(entry['status'].get('messages'))[:1000]}")
+        files = [i for o in entry.get("outputs", {}).values() for i in o.get("images", [])]
+        saved = [i for i in files if i.get("type", "output") == "output"] or files
+        if not saved:
+            raise Fail("the workflow produced no image: it needs a SaveImage node")
+        for item in saved:
+            query = urllib.parse.urlencode({k: item.get(k, "") for k in ("filename", "subfolder", "type")})
+            status, body = request(f"{proxy_url(cfg)}/comfyui/view?{query}")
+            if status != 200:
+                raise Fail(f"ComfyUI /view answered HTTP {status}")
+            out.append((body, seed))
+    return out
+
+
+RUN = {"openai": run_openai, "google": run_google, "fal": run_fal,
+       "replicate": run_replicate, "comfyui": run_comfyui}
+
+
+# --- commands --------------------------------------------------------------
+
+def pick_backend(cfg, wanted, need):
+    name = wanted or os.environ.get("IMG_BACKEND") or cfg.get("backend") or "auto"
+    able = [n for n, (_, caps) in BACKENDS.items() if set(need) <= set(caps.split())]
+    if name == "auto":
+        for candidate in able:
+            if configured(cfg, candidate):
+                return candidate
+        raise Fail(f"no configured backend can {' + '.join(need)}. The owner configures one: "
+                   + "; ".join(f"{n}: {how_to_configure(n)}" for n in able))
+    if name not in BACKENDS:
+        raise Fail(f"unknown backend {name!r}; known: {', '.join(BACKENDS)}")
+    if name not in able:
+        raise Fail(f"backend {name} cannot {' + '.join(need)}; these can: {', '.join(able)}")
+    if not configured(cfg, name):
+        raise Fail(f"backend {name} is not configured. The owner must {how_to_configure(name)}")
+    return name
+
+
+def slug(text):
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:40].rstrip("-") or "image"
+
+
+def save(results, args, record):
+    os.makedirs(args.out, exist_ok=True)
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    stem = f"{stamp}-{slug(args.name or record['prompt'])}"
+    index = 0
+    for content, seed in results:
+        try:
+            im = Image.open(io.BytesIO(content))
+            size, fmt = im.size, im.format
+            im.verify()
+        except (OSError, ValueError, SyntaxError):
+            raise Fail(f"the backend returned something that is not an image: {content[:100]!r}")
+        ext = {"JPEG": "jpg"}.get(fmt, fmt.lower())
+        while True:
+            index += 1
+            path = os.path.join(args.out, f"{stem}-{index}.{ext}")
+            try:
+                with open(path, "xb") as f:
+                    f.write(content)
+                break
+            except FileExistsError:
+                continue
+        meta = {**record, "seed": seed, "width": size[0], "height": size[1],
+                "time": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")}
+        with open(path + ".json", "w", encoding="utf-8") as f:
+            json.dump(meta, f, indent=2, ensure_ascii=False)
+            f.write("\n")
+        print(path + (f"  seed={seed}" if seed is not None else ""))
+
+
+def options_of(pairs):
+    out = {}
+    for pair in pairs or []:
+        key, sep, value = pair.partition("=")
+        if not sep:
+            raise Fail(f"--option needs key=value, got {pair!r}")
+        try:
+            out[key] = json.loads(value)
+        except ValueError:
+            out[key] = value
+    return out
+
+
+def source_prompt(path):
+    try:
+        with open(path + ".json", encoding="utf-8") as f:
+            return json.load(f).get("prompt")
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def cmd_run(cfg, args):
+    operation = args.command
+    inputs = getattr(args, "input", None) or []
+    mask = getattr(args, "mask", None)
+    prompt = args.prompt
+    strength = getattr(args, "strength", None)
+    if operation == "variations":
+        if prompt is None:
+            prompt = source_prompt(inputs[0]) or "a variation of this image, same subject and style"
+        if strength is None:
+            strength = 0.5
+    if not 1 <= args.n <= 8:
+        raise Fail("-n must be between 1 and 8")
+    for path in inputs + ([mask] if mask else []):
+        open_image(path)
+    need = ["edit" if inputs else "generate"] + (["mask"] if mask else [])
+    backend = pick_backend(cfg, args.backend, need)
+    bcfg = cfg.get("backends", {}).get(backend, {})
+    kind = "inpaint" if mask else "edit" if inputs else "generate"
+    # IMG_MODEL belongs to the configured default backend, not to one picked with --backend.
+    default_backend = os.environ.get("IMG_BACKEND") or cfg.get("backend")
+    env_model = os.environ.get("IMG_MODEL") if default_backend in (None, "auto", backend) else None
+    model = (args.model or env_model or bcfg.get({"inpaint": "inpaintModel", "edit": "editModel"}.get(kind, "model"))
+             or bcfg.get("model"))
+    if not model and backend != "comfyui":
+        raise Fail(f"no model for {backend}: pass --model or set backends.{backend}.model in img.json")
+    size = args.size or (None if inputs else os.environ.get("IMG_SIZE") or cfg.get("size"))
+    if size:
+        parse_size(size)
+    negative = args.negative
+    sent = prompt
+    if negative and "negative" not in BACKENDS[backend][1].split():
+        if backend in ("openai", "google"):
+            sent = f"{prompt}\nAvoid: {negative}"
+        else:
+            warn(f"{backend} has no negative prompt; ignored (describe what you want instead)")
+    if args.seed is not None and "seed" not in BACKENDS[backend][1].split():
+        warn(f"{backend} takes no seed; ignored")
+    job = {"prompt": sent, "negative": negative, "model": model, "size": size, "n": args.n, "seed": args.seed,
+           "inputs": inputs, "mask": mask, "strength": strength, "quality": args.quality or bcfg.get("quality"),
+           "options": options_of(args.option),
+           "workflow": args.workflow or bcfg.get("workflows", {}).get(kind)
+           or {"generate": "txt2img", "edit": "img2img", "inpaint": "inpaint"}[kind]}
+    results = RUN[backend](cfg, job)
+    if not results:
+        raise Fail(f"{backend} returned no image")
+    record = {"operation": operation, "prompt": prompt, "negative": negative, "backend": backend,
+              "model": job["model"], "size": size, "strength": strength, "quality": job["quality"],
+              "options": job["options"], "source_images": [os.path.abspath(p) for p in inputs],
+              "mask": os.path.abspath(mask) if mask else None}
+    if backend == "comfyui":
+        record["workflow"] = job["workflow"]
+    save(results, args, record)
+
+
+def cmd_backends(cfg, args):
+    default = os.environ.get("IMG_BACKEND") or cfg.get("backend") or "auto"
+    print(f"default backend: {default}   size: {os.environ.get('IMG_SIZE') or cfg.get('size') or '(backend default)'}")
+    for name, (_, caps) in BACKENDS.items():
+        ok = configured(cfg, name)
+        model = cfg.get("backends", {}).get(name, {}).get("model") or "(server's first checkpoint)"
+        print(f"{name:10} {'configured' if ok else 'not configured':15} {caps:32} {model}")
+        if not ok:
+            print(f"{'':10} to enable: {how_to_configure(name)}")
+        elif name == "comfyui":
+            status, _ = request(f"{proxy_url(cfg)}/comfyui/system_stats", timeout=15)
+            if status != 200:
+                print(f"{'':10} server unreachable (HTTP {status}): {hint(name, status)}")
+
+
+def cmd_sheet(cfg, args):
+    cell, label_h, pad = args.cell, 34, 8
+    cols = args.cols or (2 if len(args.images) == 4 else min(len(args.images), 3))
+    rows = (len(args.images) + cols - 1) // cols
+    sheet = Image.new("RGB", (cols * (cell + pad) + pad, rows * (cell + label_h + pad) + pad), "white")
+    draw = ImageDraw.Draw(sheet)
+    try:
+        font = ImageFont.truetype("DejaVuSans.ttf", 13)
+    except OSError:
+        font = ImageFont.load_default()
+    for i, path in enumerate(args.images):
+        x, y = pad + (i % cols) * (cell + pad), pad + (i // cols) * (cell + label_h + pad)
+        im = open_image(path).convert("RGBA")
+        im.thumbnail((cell, cell))
+        sheet.paste(im, (x + (cell - im.width) // 2, y + (cell - im.height) // 2), im)
+        label = f"{i + 1}. {os.path.basename(path)}"
+        try:
+            with open(path + ".json", encoding="utf-8") as f:
+                meta = json.load(f)
+            label += f"\n{meta.get('backend')} {meta.get('model') or ''} seed={meta.get('seed')}"
+        except (OSError, ValueError):
+            pass
+        draw.multiline_text((x, y + cell + 2), label, fill="black", font=font)
+    sheet.save(args.output)
+    print(args.output)
+
+
+def cmd_mask(cfg, args):
+    size = open_image(args.image).size
+    mask = Image.new("L", size, 0)
+    draw = ImageDraw.Draw(mask)
+    for box in args.box:
+        try:
+            x, y, w, h = (int(v) for v in box.split(","))
+        except ValueError:
+            raise Fail(f"--box needs x,y,width,height in pixels, got {box!r}")
+        if w < 1 or h < 1:
+            raise Fail("--box width and height must be positive")
+        (draw.ellipse if args.ellipse else draw.rectangle)([x, y, x + w - 1, y + h - 1], fill=255)
+    if args.invert:
+        mask = ImageOps.invert(mask)
+    mask.save(args.output)
+    print(f"{args.output}  ({size[0]}x{size[1]}, white = change)")
+
+
+def parser():
+    p = argparse.ArgumentParser(prog="img", description=__doc__)
+    sub = p.add_subparsers(dest="command", required=True)
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--backend", help=f"{', '.join(BACKENDS)} (default: img.json, IMG_BACKEND or auto)")
+    common.add_argument("--model", help="model id; comfyui: checkpoint file name")
+    common.add_argument("--size", help="WIDTHxHEIGHT; backends round it to what they support")
+    common.add_argument("-n", type=int, default=1, help="number of variants, 1-8 (each one costs)")
+    common.add_argument("--seed", type=int, help="reproducible result (fal, replicate, comfyui)")
+    common.add_argument("--negative", help="what to avoid")
+    common.add_argument("--quality", help="openai: low, medium, high")
+    common.add_argument("--option", action="append", metavar="KEY=VALUE",
+                        help="extra backend parameter, JSON value; comfyui: NODE_ID={...inputs}")
+    common.add_argument("--out", help="output folder (default: /workspace/images)")
+    common.add_argument("--name", help="file name stem (default: from the prompt)")
+    common.add_argument("--workflow", help="comfyui: workflow name or API-format JSON file")
+
+    g = sub.add_parser("generate", parents=[common], help="text to image")
+    g.add_argument("prompt")
+    e = sub.add_parser("edit", parents=[common], help="change an image, optionally only inside a mask")
+    e.add_argument("prompt")
+    e.add_argument("--input", "-i", action="append", required=True,
+                   help="source image; repeat for references (openai, google)")
+    e.add_argument("--mask", help="same size as the source; white = change")
+    e.add_argument("--strength", type=float, help="0-1, how far from the source (fal, replicate, comfyui)")
+    v = sub.add_parser("variations", parents=[common], help="variants of an image")
+    v.add_argument("input", nargs=1)
+    v.add_argument("--prompt", help="default: the source's recorded prompt")
+    v.add_argument("--strength", type=float)
+    sub.add_parser("backends", help="what is configured and what each can do")
+    s = sub.add_parser("sheet", help="contact sheet to compare images")
+    s.add_argument("images", nargs="+")
+    s.add_argument("-o", "--output", required=True)
+    s.add_argument("--cols", type=int)
+    s.add_argument("--cell", type=int, default=512, help="pixels per image (default 512)")
+    m = sub.add_parser("mask", help="make a mask from boxes")
+    m.add_argument("image")
+    m.add_argument("--box", action="append", required=True, metavar="X,Y,W,H")
+    m.add_argument("--ellipse", action="store_true")
+    m.add_argument("--invert", action="store_true", help="change everything except the boxes")
+    m.add_argument("-o", "--output", required=True)
+    return p
+
+
+def main():
+    args = parser().parse_args()
+    try:
+        cfg = load_config()
+        if args.command in ("generate", "edit", "variations"):
+            args.out = args.out or os.environ.get("IMG_OUTPUT_DIR") or cfg.get("outputDir") or "/workspace/images"
+            cmd_run(cfg, args)
+        else:
+            {"backends": cmd_backends, "sheet": cmd_sheet, "mask": cmd_mask}[args.command](cfg, args)
+    except Fail as e:
+        print(f"img: error: {e}", file=sys.stderr)
+        return 1
+    except (OSError, KeyError, TypeError, ValueError, AttributeError, IndexError) as e:
+        print(f"img: error: {type(e).__name__}: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

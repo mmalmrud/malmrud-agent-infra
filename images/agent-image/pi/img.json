@@ -1,0 +1,20 @@
+{
+  "backend": "auto",
+  "size": "1024x1024",
+  "outputDir": "/workspace/images",
+  "backends": {
+    "openai": { "model": "gpt-image-2.6-sunburst" },
+    "google": { "model": "gemini-3.1-flash-image" },
+    "fal": {
+      "model": "fal-ai/flux/dev",
+      "editModel": "fal-ai/flux/dev/image-to-image",
+      "inpaintModel": "fal-ai/flux-general/inpainting"
+    },
+    "replicate": {
+      "model": "black-forest-labs/flux-dev",
+      "editModel": "black-forest-labs/flux-dev",
+      "inpaintModel": "black-forest-labs/flux-fill-dev"
+    },
+    "comfyui": { "workflows": { "generate": "txt2img", "edit": "img2img", "inpaint": "inpaint" } }
+  }
+}

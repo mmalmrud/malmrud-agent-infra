@@ -40,6 +40,7 @@ extra lines: the header of `providers.conf`). pi's base URL and API are in the i
 | `anthropic-messages` | `/v1/messages` | `x-api-key` (`x-api-key`) |
 | `mistral-conversations` | `/v1/chat/completions` | `bearer` |
 | `google-generative-ai` | `/models/<model>:streamGenerateContent` | `x-goog-api-key` |
+| not a pi API (fal.ai, used by agent-image) | the model path | `Authorization: Key` (`key`) |
 
 A provider that serves several APIs uses `auth` `auto`, which puts the real credential in whichever
 header the client used; where the APIs need different upstream paths, write `client=upstream` pairs

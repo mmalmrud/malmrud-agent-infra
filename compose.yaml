@@ -2,7 +2,7 @@
 # Committed so changes can be diffed.
 name: piweb
 services:
-  # Gateway: joins every agent network at .2; the only service that publishes a port.
+  # Gateway: joins every agent network at .2. No published port: gateway-auth is in front.
   gateway:
     image: piweb/base:${PIWEB_TAG}
     container_name: piweb-gateway
@@ -24,8 +24,6 @@ services:
       timeout: 5s
       retries: 3
       start_period: 30s
-    ports:
-      - "${PIWEB_GATEWAY_BIND:-127.0.0.1:8504}:8504"
     volumes:
       - ${AGENTS_ROOT:-/srv/agents}/_gateway/data:/data
     networks:
@@ -35,6 +33,36 @@ services:
         ipv4_address: 172.30.2.2
       net-cad:
         ipv4_address: 172.30.3.2
+
+  gateway-auth:
+    build: ./images/gateway-auth
+    image: piweb/gateway-auth:${PIWEB_TAG}
+    pull_policy: build
+    container_name: piweb-gateway-auth
+    init: true
+    restart: unless-stopped
+    user: "1000:1000"
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    read_only: true
+    tmpfs: ["/config", "/tmp"]
+    environment:
+      GATEWAY_BIND: "${PIWEB_GATEWAY_BIND:-127.0.0.1:8504}"
+      GATEWAY_TLS: "${PIWEB_GATEWAY_TLS:-internal}"
+      GATEWAY_NAMES: ",${PIWEB_GATEWAY_NAMES:-}"
+    env_file:
+      # Not required, so that other services still work before the first set-gateway-password;
+      # gateway-auth itself refuses to start without it.
+      - path: secrets/gateway-auth.env
+        required: false
+    ports:
+      - "${PIWEB_GATEWAY_BIND:-127.0.0.1:8504}:443"
+    volumes:
+      - gateway-auth-data:/data
+    networks:
+      net-gateway:
+        ipv4_address: 172.30.0.4
+    depends_on: ["gateway"]
 
   piweb-coder:
     image: piweb/agent-coder:${PIWEB_TAG}
@@ -54,6 +82,10 @@ services:
       AGENT_NAME: "coder"
       AGENT_TYPE: "agent-coder"
       INFRA_REPO: "mmalmrud/malmrud-agent-infra"
+      ANTHROPIC_BASE_URL: "http://llm-proxy:8080"
+      ANTHROPIC_OAUTH_TOKEN: "sk-ant-oat01-piweb-placeholder"
+      ANTHROPIC_API_KEY: ""
+      ANTHROPIC_AUTH_TOKEN: ""
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8504/api/pi-web/runtime"]
       interval: 30s
@@ -65,9 +97,12 @@ services:
     cpus: 2
     env_file:
       - secrets/coder.env
+      - secrets/github-app.env
     volumes:
       - ${AGENTS_ROOT:-/srv/agents}/coder/workspace:/workspace
       - ${AGENTS_ROOT:-/srv/agents}/coder/data:/data
+      - ./secrets/github-app.pem:/run/secrets/github-app.pem:ro
+      - ./images/llm-proxy/pi-models.json:/opt/piweb/pi/models.json:ro
     networks:
       net-coder:
         ipv4_address: 172.30.2.10
@@ -90,6 +125,10 @@ services:
       AGENT_NAME: "cad"
       AGENT_TYPE: "agent-3d"
       INFRA_REPO: "mmalmrud/malmrud-agent-infra"
+      ANTHROPIC_BASE_URL: "http://llm-proxy:8080"
+      ANTHROPIC_OAUTH_TOKEN: "sk-ant-oat01-piweb-placeholder"
+      ANTHROPIC_API_KEY: ""
+      ANTHROPIC_AUTH_TOKEN: ""
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8504/api/pi-web/runtime"]
       interval: 30s
@@ -101,12 +140,40 @@ services:
     cpus: 2
     env_file:
       - secrets/cad.env
+      - secrets/github-app.env
     volumes:
       - ${AGENTS_ROOT:-/srv/agents}/cad/workspace:/workspace
       - ${AGENTS_ROOT:-/srv/agents}/cad/data:/data
+      - ./secrets/github-app.pem:/run/secrets/github-app.pem:ro
+      - ./images/llm-proxy/pi-models.json:/opt/piweb/pi/models.json:ro
     networks:
       net-cad:
         ipv4_address: 172.30.3.10
+
+  # Credential proxy: swaps the agents' placeholder for the real credential. No published port.
+  llm-proxy:
+    image: piweb/llm-proxy:${PIWEB_TAG}
+    build: ./images/llm-proxy
+    pull_policy: build
+    container_name: piweb-llm-proxy
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 64
+    mem_limit: 128m
+    env_file:
+      - path: secrets/llm-proxy.env
+        required: false
+    networks:
+      net-gateway:
+        ipv4_address: 172.30.0.3
+      net-coder:
+        ipv4_address: 172.30.2.3
+      net-cad:
+        ipv4_address: 172.30.3.3
 
 networks:
   net-gateway:
@@ -127,3 +194,6 @@ networks:
     ipam:
       config:
         - subnet: 172.30.3.0/24
+
+volumes:
+  gateway-auth-data:

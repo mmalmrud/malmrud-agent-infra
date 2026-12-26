@@ -1,8 +1,6 @@
 # Fleet definition. Managed by scripts/new-agent and scripts/remove-agent;
 # lan_grants are managed by scripts/grant-lan and scripts/revoke-lan.
 gateway:
-  # informational: the gateway is .2 of every agent's subnet (see gen-compose)
-  ip: 172.30.0.2
   bind: 127.0.0.1:8504
 agents:
   - name: example

@@ -11,15 +11,14 @@ CONTAINER_DATA="/data"
 AGENT_PORT=8504
 PIDS_LIMIT=512
 AGENT_USER="1000:1000"
+GATEWAY_NET_SUBNET="172.30.0.0/24"   # gateway-only network (no agents)
+GATEWAY_NET_IP="172.30.0.2"
 GATEWAY_DATA_DIR="_gateway"   # host: $AGENTS_ROOT/_gateway/data
 HEALTHCHECK_URL="http://127.0.0.1:$AGENT_PORT/api/pi-web/runtime"
 
 out="${1:-$COMPOSE_FILE}"
 [[ -f "$AGENTS_YAML" ]] || die "$AGENTS_YAML not found"
 
-gw_ip="$(yq -r '.gateway.ip // ""' "$AGENTS_YAML")"
-# gateway.ip is informational: the gateway is .2 of every agent subnet.
-[[ -z "$gw_ip" || "$gw_ip" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || die "gateway.ip '$gw_ip' is not an IPv4 address"
 gw_bind="$(yq -r '.gateway.bind // ""' "$AGENTS_YAML")"
 [[ -n "$gw_bind" ]] || die "gateway.bind is required in agents.yaml"
 [[ "$gw_bind" =~ ^[0-9.]+:[0-9]+$ ]] || die "gateway.bind must be ip:port, got '$gw_bind'"
@@ -113,16 +112,20 @@ $(common)
     volumes:
       - \${AGENTS_ROOT:-/srv/agents}/$GATEWAY_DATA_DIR/data:$CONTAINER_DATA
 HDR
-  if [[ -n "$nets_block" ]]; then
-    echo "    networks:"
-    printf '%s' "$nets_block"
-  fi
+  echo "    networks:"
+  echo "      net-gateway:"
+  echo "        ipv4_address: $GATEWAY_NET_IP"
+  printf '%s' "$nets_block"
   printf '%s' "$svc_block"
-  if [[ -n "$net_defs" ]]; then
-    echo
-    echo "networks:"
-    printf '%s' "$net_defs"
-  fi
+  echo
+  echo "networks:"
+  echo "  net-gateway:"
+  echo "    name: net-gateway"
+  echo "    driver: bridge"
+  echo "    ipam:"
+  echo "      config:"
+  echo "        - subnet: $GATEWAY_NET_SUBNET"
+  printf '%s' "$net_defs"
 } > "$tmp"
 
 mv "$tmp" "$out"

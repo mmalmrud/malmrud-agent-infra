@@ -16,8 +16,9 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
           HEAD_REF: ${{ github.head_ref }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         # Run the checker as it exists on the base branch, so a PR cannot weaken its own check.
         run: |
           git show "origin/$BASE_REF:scripts/check-pr-scope" > "$RUNNER_TEMP/check-pr-scope"
-          bash "$RUNNER_TEMP/check-pr-scope" "origin/$BASE_REF" "$HEAD_REF" "$HEAD_SHA"
+          bash "$RUNNER_TEMP/check-pr-scope" "origin/$BASE_REF" "$HEAD_REF" "$HEAD_SHA" "$AUTHOR"

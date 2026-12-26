@@ -1,21 +1,32 @@
 #!/usr/bin/env bash
-# Usage: check-pr-scope <base> <head-branch> [head-ref]
-# Agent branches (agent/<name>/<topic>) may only change images/agent-<type>/** and
-# agents/<name>/** where <name> is listed in agents.yaml on <base>. Other branches fail (the owner merges those via ruleset bypass).
+# Usage: check-pr-scope <base> <head-branch> [head-ref] <author>
+# If <author> is the App bot ("${APP_SLUG:-malmrud-agents}[bot]"), the branch must be
+# agent/<name>/<topic> and may only change images/agent-<type>/** and agents/<name>/**,
+# where <name> is listed in agents.yaml on <base>. Any other non-empty author passes
+# (the owner's own work). An empty author fails closed.
 # head-ref (default: head-branch) is the git ref to diff; head-branch is used for the name only.
+# Pass "" as head-ref to use the default.
 set -euo pipefail
 
-base="${1:?usage: check-pr-scope <base> <head-branch> [head-ref]}"
-branch="${2:?usage: check-pr-scope <base> <head-branch> [head-ref]}"
-ref="${3:-$branch}"
+usage="usage: check-pr-scope <base> <head-branch> [head-ref] <author>"
+base="${1:?$usage}"
+branch="${2:?$usage}"
+if (( $# >= 4 )); then ref="${3:-$branch}"; author="${4}"; else ref="$branch"; author="${3:-}"; fi
+bot="${APP_SLUG:-malmrud-agents}[bot]"
 
-if [[ "$branch" != agent/* ]]; then
-  # The App key can push any branch name, so a non-agent branch must not pass.
-  # The owner's own PRs merge with the ruleset bypass.
-  echo "branch '$branch' is not agent/<name>/<topic>; only the owner may merge it (bypass)" >&2
+if [[ -z "$author" ]]; then
+  echo "PR author unknown; failing closed" >&2
   exit 1
 fi
+if [[ "$author" != "$bot" ]]; then
+  echo "author '$author' is not $bot: scope check not applicable"
+  exit 0
+fi
 
+if [[ "$branch" != agent/* ]]; then
+  echo "$bot may only use branches agent/<name>/<topic>, not '$branch'" >&2
+  exit 1
+fi
 if [[ ! "$branch" =~ ^agent/([a-z0-9][a-z0-9-]*)/[A-Za-z0-9._/-]+$ ]]; then
   echo "branch '$branch' must look like agent/<name>/<topic>" >&2
   exit 1

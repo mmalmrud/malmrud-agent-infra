@@ -51,7 +51,7 @@ cmd_submit() {
   git -C "$DIR" fetch -q origin main
   [[ -n "$(git -C "$DIR" rev-list origin/main.."$branch")" ]] || die "no changes to propose"
 
-  (cd "$DIR" && scripts/check-pr-scope origin/main "$branch") || die "scope check failed; move or revert the listed files"
+  (cd "$DIR" && scripts/check-pr-scope origin/main "$branch" "" "${APP_SLUG:-malmrud-agents}[bot]") || die "scope check failed; move or revert the listed files"
 
   local token
   token="$(piweb-gh-token)"

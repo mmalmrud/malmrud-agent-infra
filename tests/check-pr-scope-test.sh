@@ -26,6 +26,7 @@ Y
 mkdir -p images/agent-example agents/example; echo a > images/agent-example/f
 git add -A; git commit -qm base
 cs="$here/scripts/check-pr-scope"
+BOT="malmrud-agents[bot]"
 
 ok_if() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 mk() { # mk <branch> <file>...
@@ -42,16 +43,21 @@ mk feature/x scripts/anything
 git checkout -q -b agent/example/rename main
 git mv images/agent-example/f Dockerfile; git commit -qm mv; git checkout -q main
 
-check "allowed paths pass"           0 "$cs" main agent/example/ok
-check "out-of-scope fails"           1 "$cs" main agent/example/bad
+check "allowed paths pass"           0 "$cs" main agent/example/ok "" "$BOT"
+check "out-of-scope fails"           1 "$cs" main agent/example/bad "" "$BOT"
 ok_if "lists only offending files" "grep -q Dockerfile $t/out && grep -q workflows/x.yml $t/out && ! grep -q agent-example/g $t/out"
-check "other agent's overlay fails"  1 "$cs" main agent/example/other-agent
-check "unknown agent fails"          1 "$cs" main agent/ghost/t
-check "missing topic fails"          1 "$cs" main agent/example
-check "type without agent- prefix"   0 "$cs" main agent/bob/t
-check "non-agent branch fails"        1 "$cs" main feature/x
-check "rename out of scope fails"    1 "$cs" main agent/example/rename
-check "head-ref arg"                 0 "$cs" main agent/example/zzz "$(git rev-parse agent/example/ok)"
+check "other agent's overlay fails"  1 "$cs" main agent/example/other-agent "" "$BOT"
+check "unknown agent fails"          1 "$cs" main agent/ghost/t "" "$BOT"
+check "missing topic fails"          1 "$cs" main agent/example "" "$BOT"
+check "type without agent- prefix"   0 "$cs" main agent/bob/t "" "$BOT"
+check "bot on non-agent branch fails" 1 "$cs" main feature/x "" "$BOT"
+check "human on non-agent branch"    0 "$cs" main feature/x "" mikael
+check "human out-of-scope agent br." 0 "$cs" main agent/example/bad "" mikael
+check "empty author fails closed"    1 "$cs" main agent/example/ok "" ""
+check "missing author fails closed"  1 "$cs" main agent/example/ok
+check "rename out of scope fails"    1 "$cs" main agent/example/rename "" "$BOT"
+check "head-ref arg"                 0 "$cs" main agent/example/zzz "$(git rev-parse agent/example/ok)" "$BOT"
+check "APP_SLUG override"            0 env APP_SLUG=other "$cs" main agent/example/ok "" "other[bot]"
 
 # --- JWT: build with a throwaway key and verify the signature with openssl ---
 openssl genrsa -out "$t/k.pem" 2048 2>/dev/null

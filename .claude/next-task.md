@@ -37,3 +37,13 @@ The user asked for this on 2026-12-26. On resume, the lead continues from here.
   - fits and tolerances;
   - a review checklist for the reviewer role.
 - Anything else the lead judges relevant, such as helper scripts for render and checks and an example part as a smoke test.
+
+## Status (2026-12-26, at the usage limit)
+- DONE and merged:
+  - base phase 1 and phase 2 (4a3213d): deps, git identity, skills layering, /workspace project, mechanism-agnostic AGENTS.md;
+  - agent-coder (02cf7a6).
+- IN PROGRESS: pair/3d (impl-3d / rev-3d). The image build was running. Merge it once approved.
+- TODO after 3d:
+  - rebuild agent-coder on the new base and drop its duplicate uv/apt packages and its git-config recipe in AGENTS.type.md (the what-not-how rule);
+  - `scripts/build`'s generated overlay Dockerfile should also copy `skills/` to `/opt/piweb/skills.agent/`;
+  - run the full suite, then give the user the final report.

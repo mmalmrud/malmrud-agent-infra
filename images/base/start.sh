@@ -35,6 +35,28 @@ fi
 source /usr/local/lib/piweb/pi-merge.sh
 merge_pi_config /opt/piweb/pi /opt/piweb/pi.type "$PI_CODING_AGENT_DIR" /opt/piweb/pi.agent
 
+# Skills: base, then type, then agent; later layers win (see images/README.md).
+# shellcheck source=skills-sync.sh disable=SC1091
+source /usr/local/lib/piweb/skills-sync.sh
+sync_skills "$PI_CODING_AGENT_DIR/skills" /opt/piweb/skills /opt/piweb/skills.type /opt/piweb/skills.agent
+
+# Default git identity, only where none is configured (agents only, not the gateway).
+if [ -n "${AGENT_NAME:-}" ]; then
+  git -C / config --get user.name >/dev/null \
+    || git config --global user.name "$AGENT_NAME (piweb agent)"
+  git -C / config --get user.email >/dev/null \
+    || git config --global user.email "$AGENT_NAME@users.noreply.github.com"
+fi
+
+# Register /workspace as a pi-web project on first boot (sub-sessions only work inside a project).
+# Only when projects.json does not exist, so a project the user removes stays removed.
+PROJECTS="${PI_WEB_PROJECTS_FILE:-$PI_WEB_DATA_DIR/projects.json}"
+if [ -n "${AGENT_NAME:-}" ] && [ ! -e "$PROJECTS" ]; then
+  jq -n --arg id "$(cat /proc/sys/kernel/random/uuid)" --arg at "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" \
+    '{projects: [{id: $id, name: "workspace", path: "/workspace", createdAt: $at}]}' > "$PROJECTS.tmp"
+  mv "$PROJECTS.tmp" "$PROJECTS"
+fi
+
 STOPPING=0
 SESSIOND_PID=""
 SERVER_PID=""

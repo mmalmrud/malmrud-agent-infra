@@ -1,5 +1,9 @@
 # syntax=docker/dockerfile:1
 ARG NODE_VERSION=22.22.2
+ARG UV_VERSION=0.14.0
+
+# Official static uv binaries.
+FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uv
 
 # ---- build stage: compile node-pty and install pinned packages ----
 FROM node:${NODE_VERSION}-bookworm-slim AS build
@@ -15,10 +19,17 @@ RUN npm install -g --omit=dev --no-audit --no-fund \
 
 # ---- runtime stage ----
 FROM node:${NODE_VERSION}-bookworm-slim
+# Beyond pi-web's needs: fd-find for pi's file search (else pi downloads it), python3-venv so any agent can
+# make a venv, file/less/procps for inspection and process control, unzip/zip/patch for archives and diffs,
+# uv for fast Python installs.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       git bash ca-certificates curl jq ripgrep python3 openssh-client tini \
- && rm -rf /var/lib/apt/lists/*
+      python3-venv fd-find file less procps unzip zip patch \
+ && rm -rf /var/lib/apt/lists/* \
+ && ln -s /usr/bin/fdfind /usr/bin/fd \
+ && echo 'PATH="$PATH:$HOME/.local/bin"' > /etc/profile.d/piweb-local-bin.sh
+COPY --from=uv /uv /uvx /usr/local/bin/
 
 COPY --from=build /usr/local/lib/node_modules /usr/local/lib/node_modules
 # Recreate the global bin links (npm made them in the build stage only).
@@ -32,6 +43,8 @@ COPY --from=piconfig . /opt/piweb/pi/
 RUN ls /opt/piweb/pi/*.json >/dev/null 2>&1 \
  || { echo "ERROR: build context 'piconfig' missing or has no *.json; use scripts/build or --build-context piconfig=config/pi" >&2; exit 1; }
 COPY pi-merge.sh /usr/local/lib/piweb/pi-merge.sh
+COPY skills-sync.sh /usr/local/lib/piweb/skills-sync.sh
+COPY skills/ /opt/piweb/skills/
 COPY start.sh /usr/local/bin/start.sh
 RUN chmod 0755 /usr/local/bin/start.sh \
  && mkdir -p /data /workspace && chown node:node /data /workspace
@@ -58,6 +71,12 @@ ENV HOME=/data/home \
     PI_WEB_DATA_DIR=/data/pi-web \
     PI_WEB_SESSIOND_SOCKET=/data/pi-web/sessiond.sock \
     PI_CODING_AGENT_DIR=/data/home/.pi/agent
+
+# ~/.local/bin (`uv tool install`, `pip install --user`) goes last so it cannot shadow system tools;
+# login shells reset PATH, hence the profile.d line above as well.
+# /data and /workspace are separate mounts, so uv cannot hardlink from its cache.
+ENV PATH="${PATH}:/data/home/.local/bin" \
+    UV_LINK_MODE=copy
 
 USER node
 WORKDIR /workspace

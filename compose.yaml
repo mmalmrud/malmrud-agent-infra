@@ -13,6 +13,7 @@ services:
     environment:
       PI_WEB_HOST: "0.0.0.0"
       PI_WEB_PORT: "8504"
+      PI_WEB_HOST_ACCESS: '{"mode":"restricted","hosts":[]}'
       PI_WEB_DATA_DIR: "/data/pi-web"
       HOME: "/data/home"
       XDG_CONFIG_HOME: "/data/config"
@@ -24,18 +25,20 @@ services:
       retries: 3
       start_period: 30s
     ports:
-      - "127.0.0.1:8504:8504"
+      - "${PIWEB_GATEWAY_BIND:-127.0.0.1:8504}:8504"
     volumes:
       - ${AGENTS_ROOT:-/srv/agents}/_gateway/data:/data
     networks:
       net-gateway:
         ipv4_address: 172.30.0.2
-      net-example:
-        ipv4_address: 172.30.1.2
+      net-coder:
+        ipv4_address: 172.30.2.2
+      net-cad:
+        ipv4_address: 172.30.3.2
 
-  piweb-example:
-    image: piweb/agent-example:${PIWEB_TAG}
-    container_name: piweb-example
+  piweb-coder:
+    image: piweb/agent-coder:${PIWEB_TAG}
+    container_name: piweb-coder
     init: true
     restart: unless-stopped
     user: "1000:1000"
@@ -43,10 +46,14 @@ services:
     environment:
       PI_WEB_HOST: "0.0.0.0"
       PI_WEB_PORT: "8504"
+      PI_WEB_HOST_ACCESS: '{"mode":"restricted","hosts":["piweb-coder"]}'
       PI_WEB_DATA_DIR: "/data/pi-web"
       HOME: "/data/home"
       XDG_CONFIG_HOME: "/data/config"
       PI_CODING_AGENT_DIR: "/data/home/.pi/agent"
+      AGENT_NAME: "coder"
+      AGENT_TYPE: "agent-coder"
+      INFRA_REPO: "mmalmrud/malmrud-agent-infra"
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8504/api/pi-web/runtime"]
       interval: 30s
@@ -54,15 +61,52 @@ services:
       retries: 3
       start_period: 30s
     pids_limit: 512
-    mem_limit: 4g
+    mem_limit: 2g
     cpus: 2
-    env_file: secrets/example.env
+    env_file:
+      - secrets/coder.env
     volumes:
-      - ${AGENTS_ROOT:-/srv/agents}/example/workspace:/workspace
-      - ${AGENTS_ROOT:-/srv/agents}/example/data:/data
+      - ${AGENTS_ROOT:-/srv/agents}/coder/workspace:/workspace
+      - ${AGENTS_ROOT:-/srv/agents}/coder/data:/data
     networks:
-      net-example:
-        ipv4_address: 172.30.1.10
+      net-coder:
+        ipv4_address: 172.30.2.10
+
+  piweb-cad:
+    image: piweb/agent-3d:${PIWEB_TAG}
+    container_name: piweb-cad
+    init: true
+    restart: unless-stopped
+    user: "1000:1000"
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      PI_WEB_HOST: "0.0.0.0"
+      PI_WEB_PORT: "8504"
+      PI_WEB_HOST_ACCESS: '{"mode":"restricted","hosts":["piweb-cad"]}'
+      PI_WEB_DATA_DIR: "/data/pi-web"
+      HOME: "/data/home"
+      XDG_CONFIG_HOME: "/data/config"
+      PI_CODING_AGENT_DIR: "/data/home/.pi/agent"
+      AGENT_NAME: "cad"
+      AGENT_TYPE: "agent-3d"
+      INFRA_REPO: "mmalmrud/malmrud-agent-infra"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8504/api/pi-web/runtime"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    pids_limit: 512
+    mem_limit: 3g
+    cpus: 2
+    env_file:
+      - secrets/cad.env
+    volumes:
+      - ${AGENTS_ROOT:-/srv/agents}/cad/workspace:/workspace
+      - ${AGENTS_ROOT:-/srv/agents}/cad/data:/data
+    networks:
+      net-cad:
+        ipv4_address: 172.30.3.10
 
 networks:
   net-gateway:
@@ -71,9 +115,15 @@ networks:
     ipam:
       config:
         - subnet: 172.30.0.0/24
-  net-example:
-    name: net-example
+  net-coder:
+    name: net-coder
     driver: bridge
     ipam:
       config:
-        - subnet: 172.30.1.0/24
+        - subnet: 172.30.2.0/24
+  net-cad:
+    name: net-cad
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.3.0/24

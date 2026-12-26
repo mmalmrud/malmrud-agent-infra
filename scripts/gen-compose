@@ -146,7 +146,7 @@ services:
     container_name: piweb-gateway
 $(common "$gw_hosts")
     ports:
-      - "$gw_bind:$AGENT_PORT"
+      - "\${PIWEB_GATEWAY_BIND:-$gw_bind}:$AGENT_PORT"
     volumes:
       - \${AGENTS_ROOT:-/srv/agents}/$GATEWAY_DATA_DIR/data:$CONTAINER_DATA
 HDR

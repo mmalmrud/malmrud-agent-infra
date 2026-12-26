@@ -3,10 +3,17 @@
 gateway:
   bind: 127.0.0.1:8504
 agents:
-  - name: example
-    type: agent-example
-    subnet: 172.30.1.0/24
-    ip: 172.30.1.10
-    mem_limit: 4g
+  - name: coder
+    type: agent-coder
+    subnet: 172.30.2.0/24
+    ip: 172.30.2.10
+    mem_limit: 2g
+    cpus: 2
+    lan_grants: []
+  - name: cad
+    type: agent-3d
+    subnet: 172.30.3.0/24
+    ip: 172.30.3.10
+    mem_limit: 3g
     cpus: 2
     lan_grants: []

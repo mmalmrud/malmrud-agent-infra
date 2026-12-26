@@ -127,7 +127,9 @@ and see "Security model" below for the rest of the checklist. **[bridge firewall
 
 ### 7. Reach the gateway
 
-The gateway publishes only on `gateway.bind` in `agents.yaml` (default `127.0.0.1:8504`), and there is **no login**. Do not bind it to a LAN address. Either:
+The gateway publishes only on `gateway.bind` in `agents.yaml` (default `127.0.0.1:8504`), and there is **no login**. To use a host-specific address without committing it, set `PIWEB_GATEWAY_BIND=<ip>:<port>` in the gitignored `.env`. The generated compose file prefers it over `gateway.bind`. Options:
+
+- LAN (trusted network only): `PIWEB_GATEWAY_BIND=<host LAN IP>:8504` in `.env`, then `docker compose up -d gateway`. Anyone on that network gets a shell on every agent, so use this only where you trust every device, and give the host a fixed address (DHCP reservation).
 
 - SSH tunnel from your workstation: `ssh -L 8504:127.0.0.1:8504 you@<vm>` then open <http://localhost:8504>; or
 - Tailscale on the VM: set `gateway.bind` to the VM's tailscale IP and port (for example `100.x.y.z:8504`), run `scripts/gen-compose`, `docker compose up -d gateway`. Restrict access with Tailscale ACLs, since anyone who can reach that port has a shell on every agent.

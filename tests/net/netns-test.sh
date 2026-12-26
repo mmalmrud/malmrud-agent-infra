@@ -6,10 +6,13 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [[ ${INNER:-} != 1 ]]; then exec env INNER=1 unshare -Urnm bash "$0"; fi
 fw="$here/../../scripts/firewall-apply"
+# always use the test fixture, never the repo-root agents.yaml
+export AGENTS_YAML="$here/agents.yaml" PIWEB_DNS="${PIWEB_DNS:-192.168.1.1}"
 mkdir -p /tmp/piweb-nstest; export XDG_RUNTIME_DIR=/tmp/piweb-nstest
 mkns() { unshare -n sleep 600 >/dev/null 2>&1 & echo $!; }
 A=$(mkns); G=$(mkns); W=$(mkns); sleep 0.3
-trap 'kill "$A" "$G" "$W" 2>/dev/null || true' EXIT
+# kill the netns holders AND every background listener (they would otherwise outlive the test)
+trap 'kill "$A" "$G" "$W" $(jobs -p) 2>/dev/null || true' EXIT
 ip link add va type veth peer name ra; ip link set va netns "$A"
 ip link add vg type veth peer name rg; ip link set vg netns "$G"
 ip link add vw type veth peer name rw; ip link set vw netns "$W"
@@ -50,7 +53,7 @@ echo "rules in chain: $(iptables -S PIWEB-FLEET | grep -c -- '-A')"
 pass=0; fail=0
 tcp() { nsx "$1" timeout 3 bash -c "echo hi >/dev/tcp/$2/$3" 2>/dev/null; }
 listen() { # ns ip port : accept-loop TCP listener (python; no nc needed)
-  nsx "$1" python3 -c "
+  nsenter -t "$1" -n python3 -c "
 import socket,sys
 s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); s.bind((sys.argv[1],int(sys.argv[2]))); s.listen(5)
 while True:

@@ -33,13 +33,12 @@ A skill is a directory `<name>/SKILL.md` (pi's skill format). Images ship them i
 |---|---|---|
 | base | `/opt/piweb/skills/` | `images/base/skills/` |
 | type | `/opt/piweb/skills.type/` | `images/agent-<type>/Dockerfile`: `COPY skills/ /opt/piweb/skills.type/` |
-| agent | `/opt/piweb/skills.agent/` | `agents/<name>/Dockerfile`: `COPY skills/ /opt/piweb/skills.agent/` |
+| agent | `/opt/piweb/skills.agent/` | `agents/<name>/skills/` (copied by the generated overlay, or by your own Dockerfile) |
 
 On every start, `start.sh` copies them into `$PI_CODING_AGENT_DIR/skills/` in that order. A later layer
 replaces a same-named skill as a whole. A skill removed from the images is removed on the next start
 (tracked in `skills/.piweb-synced`). Skills created at runtime that no layer provides are left alone;
-a runtime skill with the same name as an image skill is overwritten. The overlay Dockerfile that
-`scripts/build` generates does not copy `skills/` yet, so an overlay needs its own Dockerfile for that.
+a runtime skill with the same name as an image skill is overwritten.
 
 ## Start-up defaults for agents (`AGENT_NAME` set)
 - Git identity `$AGENT_NAME (piweb agent)` / `$AGENT_NAME@users.noreply.github.com` in `/data/home/.gitconfig`,
@@ -51,9 +50,10 @@ a runtime skill with the same name as an image skill is overwritten. The overlay
 An agent in `agents.yaml` may have `agents/<name>/`; everything in it is optional:
 - `pi/*.json` -> `/opt/piweb/pi.agent/` (deep-merged last: runtime <- base <- type <- agent)
 - `AGENTS.md` -> `/opt/piweb/AGENTS.agent.md` (appended after base, then type, instructions)
+- `skills/<name>/SKILL.md` -> `/opt/piweb/skills.agent/`
 - `Dockerfile` (must start with `FROM piweb/<type>:${PIWEB_TAG}`, and must COPY the above itself)
 
-If there is `pi/` or `AGENTS.md` but no Dockerfile, `scripts/build` generates a standard one.
+If there is `pi/`, `AGENTS.md` or `skills/` but no Dockerfile, `scripts/build` generates a standard one.
 `scripts/build` builds `piweb/overlay-<name>:<tag>` for each such agent and `scripts/gen-compose`
 then uses that image instead of `piweb/<type>`. Example: `agents/example/`.
 `scripts/build` rejects a custom Dockerfile whose first `FROM` is not `piweb/<type>:${PIWEB_TAG}`.

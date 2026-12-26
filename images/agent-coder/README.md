@@ -3,16 +3,15 @@
 General-purpose software engineering agent: image `piweb/agent-coder`, FROM `piweb/base`.
 
 ## What's in it
-On top of the base (Node 22 with npm, pi, pi-web, git, gh, curl, jq, ripgrep, python3, ssh):
+On top of the base (Node 22 with npm, pi, pi-web, git, gh, curl, jq, ripgrep, fd, python3 with venv, uv, ssh,
+file, less, procps, zip/unzip, patch):
 
 | Added | Why |
 |---|---|
 | `build-essential`, `pkg-config`, `python3-dev` | C/C++ projects, native Python and Node extensions |
-| `python3-venv`, `python3-pip` | venvs and pip |
-| `uv` 0.14.0 (`UV_VERSION`) | fast Python environments, tools and interpreters |
+| `python3-pip` | pip outside a venv |
 | `pnpm` 10.34.10 (`PNPM_VERSION`) | installed with npm; corepack would fetch it at runtime |
-| `sqlite3`, `shellcheck`, `fd`, `tree` | inspection and linting |
-| `less`, `procps`, `file`, `unzip` | pager, `ps`/`pkill`, file types, archives |
+| `sqlite3`, `shellcheck`, `tree` | inspection and linting |
 
 `AGENTS.type.md` holds the coder instructions, appended to the shared ones on every start.
 There is no `pi/` override: coding is what the fleet default in `config/pi` is chosen for, so a
@@ -20,8 +19,8 @@ second model setting here would only drift. Add `pi/settings.json` and `COPY pi/
 (see `agent-example`) if that changes.
 
 ## Size
-`docker images` reports 1.55 GB on disk (350 MB compressed), against 971 MB (205 MB) for the base. The added layers
-are about 440 MB uncompressed: 368 MB apt packages, 44 MB uv, 26 MB pnpm.
+`docker images` reports 1.55 GB on disk (350 MB compressed), against 1.06 GB (231 MB) for the base. The added
+layers are about 375 MB uncompressed: 349 MB apt packages, 26 MB pnpm.
 
 ## Extending
 Not in v1, each a small addition:

@@ -1,13 +1,13 @@
 # Coder image live tests
 
 2026-12-26. Health checks only: no model calls, no API key. Host: Docker 29.10.2, host uid 1000.
-Base: `piweb/base:2026-12` (image id `866904ec6e41`).
+Base: `piweb/base:2026-12` (image id `ff2779a504b8`).
 
 ## Build
 ```
 flock /tmp/piweb-docker.lock docker build -t piweb/agent-coder:2026-12 --build-arg PIWEB_TAG=2026-12 images/agent-coder
 ```
-Succeeds (same arguments as `scripts/build`). 1.55 GB on disk, 350 MB compressed.
+Succeeds (same arguments as `scripts/build`).
 
 ## Run
 Flags, env and mounts as `scripts/gen-compose` sets them for an agent (no API key, no GitHub App files),
@@ -36,7 +36,29 @@ docker run -d --name test-coder-gw $RUN --network test-coder-net -v $S/gw:/data 
 | Compile against `Python.h` | works |
 | `pnpm init`, `pnpm add is-number`, require | works |
 | `~/.local/bin` in a login shell | on `PATH` |
-| `git commit` | fails with no identity; works after the per-repo `git config` given in `AGENTS.type.md` |
+| Git identity | `test-coder (piweb agent)` / `test-coder@users.noreply.github.com`, set by the base; `git commit` works |
+
+## All images and the suite
+Built in this order under the same lock: base, agent-coder, agent-3d, all tagged `2026-12`.
+
+| Image | On disk | Compressed |
+|---|---|---|
+| `piweb/base` | 1.06 GB | 231 MB |
+| `piweb/agent-coder` | 1.55 GB | 350 MB |
+| `piweb/agent-3d` | 3.22 GB | 748 MB |
+
+| Check | Result |
+|---|---|
+| `test-coder`, `test-3d` | `healthy`; `runtime` answers 200 from a second container, web and sessiond available |
+| `AGENTS.md`, `skills/` | base sections then the type section; coder has `delegate`, 3d has `delegate` and its 8 skills |
+| 3d example as uid 1000 | export, render and check pass; renders identical to `agent-3d/TESTING/` |
+| Overlay with only `skills/` | generated Dockerfile builds; the skill is in `/opt/piweb/skills.agent/` |
+| `tests/*.sh` | all pass |
+| `tests/net/netns-test.sh` | 10 passed, 0 failed |
+| `shellcheck` on `scripts/`, `images/base/`, `tests/` | clean |
+
+Docker's resolver on a user-defined network takes the host's DNS servers when a container joins. A container
+started while the host's `/etc/resolv.conf` was stale could not resolve names until it was recreated.
 
 ## Cleanup
-`docker rm -f test-coder test-coder-gw; docker network rm test-coder-net; rm -rf $S`
+`docker rm -f test-coder test-coder-gw; docker network rm test-coder-net; rm -rf $S`, and the same for `test-3d`.

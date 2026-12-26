@@ -48,13 +48,14 @@ else
   ( umask 077; echo "# Extra env for agent $name. Never the model credential: that lives in secrets/llm-proxy.env." > "$envfile" )
   chmod 600 "$envfile"
 fi
-# The model credential, shared by the fleet, held only by the llm-proxy service. Created once.
+# The model provider credentials, shared by the fleet, held only by the llm-proxy service. Created once.
 llm_envfile="$SECRETS_DIR/llm-proxy.env"
+llm_table="$ROOT/config/llm-proxy/providers.conf"
 if [[ ! -e "$llm_envfile" ]]; then
   ( umask 077; printf '%s\n' \
-    "# Set exactly one (no quotes), then: docker compose up -d llm-proxy" \
-    "#ANTHROPIC_OAUTH_TOKEN=" \
-    "#ANTHROPIC_API_KEY=" > "$llm_envfile" )
+    "# Credential of each model provider you use (no quotes); names: config/llm-proxy/providers.conf" \
+    "# e.g. OPENAI_API_KEY=, OPENROUTER_API_KEY=, ANTHROPIC_OAUTH_TOKEN=" \
+    "# Then: scripts/gen-compose && docker compose up -d" > "$llm_envfile" )
   chmod 600 "$llm_envfile"
 fi
 # </llm-proxy>
@@ -115,8 +116,9 @@ echo "Agent '$name' created (IP $ip, network net-$name)."
 echo "  Gateway UI: $scheme://$gw_bind"
 echo "  Register http://piweb-$name:8504 in the gateway, no token needed."
 # <llm-proxy>
-if ! grep -qsE '^ANTHROPIC_(OAUTH_TOKEN|API_KEY)=.' "$llm_envfile"; then
-  echo "  Model credential not set yet: put ANTHROPIC_OAUTH_TOKEN=... (claude setup-token) or ANTHROPIC_API_KEY=..."
+llm_vars="$(awk '$1 !~ /^(#|env$|compat$|placeholder$)/ && NF == 5 && $4 != "-" {print $4}' "$llm_table" 2>/dev/null | paste -sd'|')"
+if [[ -z "$llm_vars" ]] || ! grep -qsE "^($llm_vars)=." "$llm_envfile"; then
+  echo "  No model provider credential set yet: put your provider's variable (see config/llm-proxy/providers.conf)"
   echo "  in $llm_envfile (mode 600), then: scripts/gen-compose && docker compose up -d"
 fi
 # </llm-proxy>

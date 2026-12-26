@@ -1,8 +1,0 @@
-{
-  "providers": {
-    "anthropic": {
-      "baseUrl": "http://llm-proxy:8080",
-      "compat": { "supportsMessageThreads": true }
-    }
-  }
-}

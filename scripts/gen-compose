@@ -17,28 +17,86 @@ GATEWAY_DATA_DIR="_gateway"   # host: $AGENTS_ROOT/_gateway/data
 HEALTHCHECK_URL="http://127.0.0.1:$AGENT_PORT/api/pi-web/runtime"
 
 # <llm-proxy>
-# Credential proxy: the only holder of the real Anthropic credential (secrets/llm-proxy.env).
+# Credential proxy: the only holder of the real model credentials (secrets/llm-proxy.env).
+# Providers come from the table; one is "configured" when its variable is set there
+# (auth "none": when listed). Only variable names are checked; no value is read out.
 LLM_PROXY_PORT=8080   # keep in sync with images/llm-proxy and scripts/firewall-apply
 LLM_PROXY_URL="http://llm-proxy:$LLM_PROXY_PORT"
 llm_env_file="$SECRETS_DIR/llm-proxy.env"
-# pi picks its request style from the credential's shape, so the placeholder follows the
-# proxy's mode. Only the variable names are checked; no value is read out.
-llm_var=ANTHROPIC_OAUTH_TOKEN llm_placeholder="sk-ant-oat01-piweb-placeholder"
-llm_blank=ANTHROPIC_API_KEY
-if grep -qs '^ANTHROPIC_API_KEY=.' "$llm_env_file" && ! grep -qs '^ANTHROPIC_OAUTH_TOKEN=.' "$llm_env_file"; then
-  llm_var=ANTHROPIC_API_KEY llm_placeholder="sk-ant-api03-piweb-placeholder"
-  llm_blank=ANTHROPIC_OAUTH_TOKEN
-fi
-grep -qsE '^ANTHROPIC_(OAUTH_TOKEN|API_KEY)=.' "$llm_env_file" \
-  || warn "no credential in secrets/llm-proxy.env; agents cannot reach the model until it is set (see README)"
+llm_table="$ROOT/config/llm-proxy/providers.conf"
+[[ -f "$llm_table" ]] || die "$llm_table not found"
+command -v jq >/dev/null 2>&1 || die "jq is required"
+
+declare -A llm_ph=() llm_env=() llm_compat=() llm_on=() llm_vars=()
+llm_names=()
+while read -r f1 f2 f3 f4 _ || [[ -n "$f1" ]]; do
+  case "$f1" in
+    ''|'#'*) ;;
+    placeholder) llm_ph[$f2]="$f3" ;;
+    env) llm_env[$f2]+="$f3"$'\n' ;;
+    compat) llm_compat[$f2]="$f3" ;;
+    *)
+      [[ -n "${llm_vars[$f1]:-}" ]] || llm_names+=("$f1")
+      llm_vars[$f1]+="$f4 "
+      if [[ "$f3" == none ]]; then
+        llm_on[$f1]="-"
+      elif [[ -z "${llm_on[$f1]:-}" ]] && grep -qs "^$f4=." "$llm_env_file"; then
+        llm_on[$f1]="$f4"
+      fi
+      ;;
+  esac
+done < "$llm_table"
+
 # environment beats env_file, so these also mask a credential still left in secrets/<name>.env.
-llm_agent_env="      ANTHROPIC_BASE_URL: \"$LLM_PROXY_URL\"
-      $llm_var: \"$llm_placeholder\"
-      $llm_blank: \"\"
-      ANTHROPIC_AUTH_TOKEN: \"\""
-# pi has no base-URL env var, so a mounted models.json (base layer) carries it.
-[[ ! -f "$ROOT/config/pi/models.json" ]] \
-  || die "config/pi/models.json would be hidden by images/llm-proxy/pi-models.json; merge them first"
+declare -A llm_set=()
+llm_order=()
+llm_setvar() { # llm_setvar VAR VALUE: first value wins, except that a placeholder beats a blank
+  if [[ -z "${llm_set[$1]+x}" ]]; then llm_order+=("$1"); llm_set[$1]="$2"
+  elif [[ -z "${llm_set[$1]}" ]]; then llm_set[$1]="$2"; fi
+}
+llm_overrides='{}'
+llm_count=0
+for p in "${llm_names[@]}"; do
+  on="${llm_on[$p]:-}"
+  [[ -n "$on" ]] || continue
+  llm_count=$((llm_count + 1))
+  route="$LLM_PROXY_URL/$p"
+  if [[ "$on" != - ]]; then
+    llm_setvar "$on" "${llm_ph[$on]:-piweb-placeholder}"
+    for v in ${llm_vars[$p]}; do [[ "$v" == "$on" ]] || llm_setvar "$v" ""; done
+  fi
+  while IFS= read -r kv; do
+    [[ -n "$kv" ]] || continue
+    llm_setvar "${kv%%=*}" "$(v="${kv#*=}"; printf '%s' "${v//\{route\}/$route}")"
+  done <<< "${llm_env[$p]:-}"
+  # A keyless provider still needs some apiKey for pi to offer its models.
+  llm_overrides="$(jq -c --arg p "$p" --arg url "$route" --argjson compat "${llm_compat[$p]:-null}" --arg on "$on" \
+    '.providers[$p] = ({baseUrl: $url} + (if $compat then {compat: $compat} else {} end)
+      + (if $on == "-" then {apiKey: "piweb-none"} else {} end))' <<<"$llm_overrides")"
+done
+[[ $llm_count -gt 0 ]] \
+  || warn "no provider credential in secrets/llm-proxy.env; agents cannot reach a model until one is set (see README)"
+llm_agent_env=""
+for v in "${llm_order[@]}"; do llm_agent_env+="${llm_agent_env:+$'\n'}      $v: \"${llm_set[$v]}\""; done
+
+# pi has no general base-URL env var, so a mounted models.json (base layer) carries the
+# routes: config/pi/models.json (if any) with the proxy's keys on top.
+llm_base_models="$ROOT/config/pi/models.json"
+[[ -f "$llm_base_models" ]] || llm_base_models=/dev/null
+llm_models="$(jq -s --argjson o "$llm_overrides" '(.[0] // {}) * $o' "$llm_base_models")" \
+  || die "config/pi/models.json is not valid JSON"
+# In the environment so that compose recreates containers when the routes or table change.
+llm_models_sha="$(sha256sum <<<"$llm_models" | cut -c1-16)"
+llm_table_sha="$(sha256sum < "$llm_table" | cut -c1-16)"
+llm_agent_env+="${llm_agent_env:+$'\n'}      PIWEB_MODELS_SHA: \"$llm_models_sha\""
+
+# The fleet's default provider, and any override, should be one the proxy serves.
+for f in "$ROOT"/config/pi/settings.json "$ROOT"/images/*/pi/settings.json "$ROOT"/agents/*/pi/settings.json; do
+  [[ -f "$f" ]] || continue
+  p="$(jq -r '.defaultProvider // empty' "$f" 2>/dev/null || true)"
+  [[ -z "$p" || -n "${llm_on[$p]:-}" || $llm_count -eq 0 ]] \
+    || warn "${f#"$ROOT"/}: provider '$p' has no credential in secrets/llm-proxy.env (see images/llm-proxy/README.md)"
+done
 llm_nets=""
 # </llm-proxy>
 
@@ -172,8 +230,15 @@ while IFS=$'\t' read -r name type subnet ip mem cpus; do
 "
 
   # <llm-proxy>
-  extra_vols+="      - ./images/llm-proxy/pi-models.json:/opt/piweb/pi/models.json:ro
+  extra_vols+="      - ./config/llm-proxy/pi-models.json:/opt/piweb/pi/models.json:ro
 "
+  # A provider key in the agent's own env file bypasses the proxy; say so (names only).
+  for p in "${llm_names[@]}"; do
+    for v in ${llm_vars[$p]}; do
+      [[ "$v" == - || -n "${llm_set[$v]+x}" ]] || ! grep -qs "^$v=." "$SECRETS_DIR/$name.env" \
+        || warn "secrets/$name.env sets $v: that agent holds the real credential (put it in secrets/llm-proxy.env)"
+    done
+  done
   llm_nets+="      net-$name:
         ipv4_address: $prefix.3
 "
@@ -233,7 +298,7 @@ HDR
   # <llm-proxy>
   cat <<EOP
 
-  # Credential proxy: swaps the agents' placeholder for the real credential. No published port.
+  # Credential proxy: swaps the agents' placeholders for the real credentials. No published port.
   llm-proxy:
     image: piweb/llm-proxy:\${PIWEB_TAG}
     build: ./images/llm-proxy
@@ -247,6 +312,10 @@ HDR
     security_opt: ["no-new-privileges:true"]
     pids_limit: 64
     mem_limit: 128m
+    environment:
+      PIWEB_PROVIDERS_SHA: "$llm_table_sha"
+    volumes:
+      - ./config/llm-proxy/providers.conf:/etc/llm-proxy/providers.conf:ro
     env_file:
       - path: secrets/llm-proxy.env
         required: false
@@ -270,6 +339,13 @@ EOP
   # </login>
 } > "$tmp"
 
+# <llm-proxy>
+# Written beside the real compose file only; another output file gets its own copy.
+llm_models_out="$ROOT/config/llm-proxy/pi-models.json"
+[[ "$out" == "$COMPOSE_FILE" ]] || llm_models_out="$out.pi-models.json"
+printf '%s\n' "$llm_models" > "$llm_models_out"
+chmod 644 "$llm_models_out"
+# </llm-proxy>
 mv "$tmp" "$out"
 [[ "$out" != "$COMPOSE_FILE" ]] || pin_tag
 chmod 644 "$out"

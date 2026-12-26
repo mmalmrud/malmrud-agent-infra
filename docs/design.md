@@ -9,7 +9,7 @@ start.sh without supervision, and the danger of `down -v`. The repo `malmrud-age
 Decisions from the Q&A:
 - **Threat model: mostly trusted, hygiene.** Hardening should be cheap defaults, not a fortress.
 - **Unit: one long-lived container per project.** Many pi chats inside one container is fine.
-- **Model auth:** one credential for the fleet, held by `llm-proxy`, never by an agent (v2, below; v1 used a key per container).
+- **Model auth:** one credential per model provider for the fleet, held by `llm-proxy`, never by an agent (v2, below; v1 used a key per container).
 - **Files: the workspace bind mount is the source of truth**, not git. Some agents do non-code work (3D modelling, chat),
   so `/srv/agents/<name>/` holds everything. Git is optional per agent type.
 - **Blast radius:** a compromised agent may damage only its own project files and the hosts it has been granted.
@@ -98,7 +98,7 @@ Decisions from the Q&A:
 - The base image gets it through a named build context (`--build-context piconfig=config/pi`) and bakes it into `/opt/piweb/pi/`.
 - Agent types override it by shipping `images/agent-<type>/pi/*.json`, baked into `/opt/piweb/pi.type/`.
 - At every container start, start.sh deep-merges base, then type, then the existing runtime file in `$PI_CODING_AGENT_DIR` with jq. Keys defined in the repo always win, and other runtime state is kept. A rebuild plus a recreate rolls out a change.
-- Secrets never go in these files. The model credential stays in `secrets/llm-proxy.env`.
+- Secrets never go in these files. Model credentials stay in `secrets/llm-proxy.env`. The provider and model are chosen here (`defaultProvider`, `defaultModel`); the proxy routes are added by `gen-compose`.
 
 ## Agent-proposed changes (PR workflow)
 Agents can propose changes to their own harness. They can never merge or deploy one.
@@ -147,13 +147,15 @@ If the overlay exists, `scripts/build` builds `piweb/overlay-<name>` (not `agent
 - Written after the net, overlay and propose pairs merge, so the commands it shows match the code.
 
 ## Credential proxy and gateway login (v2)
-**Credential proxy (`llm-proxy`).** The real model credential (an OAuth token or API key) never enters an agent container.
-- A proxy service holds it, from the gitignored `secrets/llm-proxy.env`.
+**Credential proxy (`llm-proxy`).** The real model credentials (API keys or tokens) never enter an agent container. The design is independent of the provider: any provider pi supports that authenticates with a static header can be used, with Anthropic as one of them.
+- A proxy service holds the credentials, from the gitignored `secrets/llm-proxy.env`.
 - It joins every agent network at `.3`. It publishes no port.
-- It forwards only to `api.anthropic.com` over TLS, replacing the placeholder credential that agents send with the real one.
-- Agents get a non-secret placeholder credential of the right shape, plus a base URL pointing at `http://llm-proxy:<port>`. The firewall allows each agent to reach `.3:<port>` and nothing else on the bridge.
-- It logs per agent, keyed by source IP: agent name, method, path and status, never headers or bodies.
-- If an agent is compromised, it can spend quota through the proxy while it runs, but it can't exfiltrate the credential.
+- One table, `config/llm-proxy/providers.conf`, lists per provider: pi's provider id, the upstream base URL, the auth header style, the credential variable and the allowed paths. A provider is served at `http://llm-proxy:<port>/<id>/`, only when its credential is set. Local model servers are served only if listed.
+- It forwards only to the listed upstreams, over verified TLS, dropping every credential header the agent sent and adding the real one.
+- `gen-compose` gives agents a `models.json` that points each configured provider at its route, and a non-secret placeholder of the right shape. The firewall allows each agent to reach `.3:<port>` and nothing else on the bridge.
+- It logs per agent, keyed by source IP: method, path and status, never headers or bodies.
+- If an agent is compromised, it can spend quota through the proxy while it runs, but it can't exfiltrate a credential.
+- Credentials that pi must refresh or sign with (subscription sign-ins, cloud IAM) can't be proxied. They are unsupported unless the operator deliberately hands one to a single agent (`images/llm-proxy/README.md`).
 
 **Gateway login (`gateway-auth`).** A reverse proxy in front of the gateway, so the gateway no longer publishes a port.
 - The proxy publishes `${PIWEB_GATEWAY_BIND}`.

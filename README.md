@@ -1,6 +1,6 @@
 # malmrud-agent-infra
 
-Infrastructure for a fleet of [pi-web](https://github.com/jmfederico/pi-web) coding/working agents on one VM. Each agent is a long-lived Docker container with its own network, data directory and SSH key. One gateway UI talks to all of them, behind a login, and one proxy holds the model credential.
+Infrastructure for a fleet of [pi-web](https://github.com/jmfederico/pi-web) coding/working agents on one VM. Each agent is a long-lived Docker container with its own network, data directory and SSH key. One gateway UI talks to all of them, behind a login, and one proxy holds the model provider credentials.
 
 Everything is driven from `agents.yaml`; `compose.yaml` is generated from it. Design rationale: [docs/design.md](docs/design.md).
 
@@ -29,13 +29,13 @@ Everything is driven from `agents.yaml`; `compose.yaml` is generated from it. De
      +----+----+    +----+----+            internet via NAT
           | .3           | .3
    +------v--------------v------+
-   |  piweb-llm-proxy           |  ----->  api.anthropic.com
-   |  (holds the credential)    |
+   |  piweb-llm-proxy           |  ----->  model provider APIs
+   |  (holds the credentials)   |
    +----------------------------+
 ```
 
 - **Login.** pi-web has no authentication of its own. `gateway-auth` asks for a username and password before anything reaches it. The gateway and the agents publish no ports.
-- **Credential.** The real Anthropic credential lives only in `llm-proxy`. Agents get a placeholder.
+- **Credentials.** The real model provider credentials live only in `llm-proxy`. Agents get placeholders.
 - **Isolation.** The `PIWEB-FLEET` iptables chain blocks agent-to-gateway, agent-to-agent and agent-to-LAN traffic.
 - Agents are non-root (uid 1000), `no-new-privileges`, memory/cpu/pid limited. No `docker.sock` anywhere.
 - Agents can propose changes to their own harness by pull request (GitHub App). They cannot merge or deploy.
@@ -43,7 +43,7 @@ Everything is driven from `agents.yaml`; `compose.yaml` is generated from it. De
 ## Prerequisites
 
 - A Proxmox host with a VM for this (below), and a GitHub account/repo for the infra repo (`mmalmrud/malmrud-agent-infra`).
-- One Anthropic credential for the fleet: a Claude subscription token (`claude setup-token`) or an API key.
+- A credential for at least one model provider that pi supports (an API key, or a Claude subscription token from `claude setup-token`), or a local model server. See "Model providers and credentials".
 - Optional: Tailscale on the VM; a backup target the agents cannot reach (restic or PBS).
 
 ## Install from scratch
@@ -113,7 +113,7 @@ Follow [docs/github-setup.md](docs/github-setup.md): create the App `malmrud-age
 
 ### 6. Secrets and data directories
 
-The repo already defines the agents `coder` and `cad`. Create their env files (they must exist, and never hold the model credential), the data directories and the credential file. For other agents in `agents.yaml`, adjust the names.
+The repo already defines the agents `coder` and `cad`. Create their env files (they must exist, and never hold a model credential), the data directories and the credential file. For other agents in `agents.yaml`, adjust the names.
 
 ```sh
 cd /opt/malmrud-agent-infra
@@ -126,12 +126,15 @@ sudo chown -R 1000:1000 /srv/agents
 sudoedit secrets/llm-proxy.env
 ```
 
-In `secrets/llm-proxy.env` put exactly one line, without quotes:
+In `secrets/llm-proxy.env` put one line per model provider you use, without quotes. The variable names are those in [config/llm-proxy/providers.conf](config/llm-proxy/providers.conf) (pi's own names), for example:
 
 ```
-ANTHROPIC_OAUTH_TOKEN=<token from "claude setup-token">
-# or: ANTHROPIC_API_KEY=<key from the console>
+OPENAI_API_KEY=<key>
+OPENROUTER_API_KEY=<key>
+# Anthropic: one of ANTHROPIC_API_KEY, or ANTHROPIC_OAUTH_TOKEN (from "claude setup-token")
 ```
+
+The fleet starts on the provider in `config/pi/settings.json` (`defaultProvider`, `defaultModel`; shipped: Anthropic). Change it if you use another provider.
 
 Then set the UI login. It prompts, so **run it in your own terminal** (a real TTY), not through an agent or tool:
 
@@ -151,7 +154,7 @@ sudo docker compose up -d     # also builds llm-proxy and gateway-auth
 sudo docker compose ps        # all services should become healthy
 ```
 
-Run `gen-compose` after filling in `llm-proxy.env`: it picks the placeholder from the variable name. Later updates go through `sudo scripts/deploy` (below). `.env` and `secrets/` are gitignored.
+Run `gen-compose` after filling in `llm-proxy.env`: it sets up the agents for the providers found there. Later updates go through `sudo scripts/deploy` (below). `.env` and `secrets/` are gitignored.
 
 Verify the firewall on the VM (the netns test cannot cover the same-bridge path):
 
@@ -204,15 +207,16 @@ Give bare hostnames, without `http://`, port or path. A leading dot (`.example.c
 
 In the gateway UI: Actions, Add Machine. For each agent enter `http://piweb-<name>:8504` and a display name; leave the token empty. The registry is stored in `/srv/agents/_gateway/data/pi-web/machines.json` and survives restarts; the gateway reconnects on its own when an agent restarts. (The UI wording comes from [upstream docs](https://pi-web.dev/machines); the live test registered machines through the API.)
 
-## Model credential (llm-proxy)
+## Model providers and credentials
 
-Agents talk to `http://llm-proxy:8080` with a fixed, non-secret placeholder. The proxy swaps in the real credential and forwards only `/v1/` to `api.anthropic.com` over verified TLS. It is `.3` on every agent network, publishes no port, and the firewall allows each agent only TCP 8080 to it. Details: [images/llm-proxy/README.md](images/llm-proxy/README.md).
+Agents talk to `http://llm-proxy:8080/<provider>/` with fixed, non-secret placeholders. The proxy swaps in the real credential and forwards to that provider over verified TLS. It is `.3` on every agent network, publishes no port, and the firewall allows each agent only TCP 8080 to it. Any provider pi supports with a static API key or token works; local model servers can be listed too. Details, how to add a provider, and what cannot be proxied: [images/llm-proxy/README.md](images/llm-proxy/README.md).
 
-- `secrets/llm-proxy.env` holds exactly one of `ANTHROPIC_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`.
-- **Rotate:** edit the file, then `sudo docker compose up -d llm-proxy`.
-- **Switch between token and key:** `sudo scripts/gen-compose && sudo docker compose up -d`.
+- `secrets/llm-proxy.env` holds the credential of each provider you use. A provider without one is rejected.
+- **Rotate:** edit the file, then `sudo docker compose up -d --force-recreate llm-proxy`.
+- **Add, remove or switch a provider** (or switch between Anthropic token and key): `sudo scripts/gen-compose && sudo docker compose up -d`.
+- **Choose the model:** `config/pi/settings.json`, or per type or agent ([config/pi/README.md](config/pi/README.md)).
 - **Check:** `sudo docker compose exec piweb-coder pi -p "Reply with PONG"` should answer, and `sudo docker compose logs llm-proxy` shows one line per request (source IP, method, path, status).
-- Never run `/login` inside an agent: a stored credential overrides the placeholder and puts a real secret in the container.
+- Never run `/login` inside an agent: a stored credential overrides the placeholder and puts a real secret in the container. Subscription sign-ins cannot be proxied.
 
 ## Managing agents
 
@@ -225,7 +229,7 @@ sudo scripts/build                                   # if the type image is not 
 sudo scripts/new-agent proj-foo agent-example --mem 4g --cpus 2
 ```
 
-`new-agent` allocates the next free `172.30.N.0/24` (gateway `.2`, proxy `.3`, agent `.10`), creates `secrets/<name>.env` (for extra env, never the model credential), creates `secrets/llm-proxy.env` if missing, creates the data dirs, adds the agent to `agents.yaml`, regenerates `compose.yaml`, starts the agent, joins the gateway and proxy to the new network and applies the firewall. `--no-up` only edits files. Then register `http://piweb-proj-foo:8504` in the UI. Commit `agents.yaml` and `compose.yaml` if you track them on a branch (PR it; the VM only deploys `main`).
+`new-agent` allocates the next free `172.30.N.0/24` (gateway `.2`, proxy `.3`, agent `.10`), creates `secrets/<name>.env` (for extra env, never a model credential), creates `secrets/llm-proxy.env` if missing, creates the data dirs, adds the agent to `agents.yaml`, regenerates `compose.yaml`, starts the agent, joins the gateway and proxy to the new network and applies the firewall. `--no-up` only edits files. Then register `http://piweb-proj-foo:8504` in the UI. Commit `agents.yaml` and `compose.yaml` if you track them on a branch (PR it; the VM only deploys `main`).
 
 ### Read
 
@@ -245,7 +249,7 @@ cat /srv/agents/proj-foo/workspace/.agent/ssh.pub     # the agent's SSH public k
 |---|---|
 | Type, memory, cpus | `sudo scripts/update-agent proj-foo --type agent-coder --mem 6g --cpus 3` (add `--no-up` to only edit files). It edits `agents.yaml`, regenerates compose and recreates only that service. Data, subnet and IP never change. If the type's image is not built, run `scripts/build` first. |
 | Per-agent overlay | Edit `agents/<name>/` (`pi/*.json`, `AGENTS.md`, `skills/`, optional `Dockerfile` starting `FROM piweb/<type>:${PIWEB_TAG}`), then `sudo scripts/build && sudo scripts/gen-compose && sudo docker compose up -d piweb-<name>`. Agents propose these themselves by PR. See [images/README.md](images/README.md). |
-| Fleet-wide model config | Edit `config/pi/` (see [config/pi/README.md](config/pi/README.md)), then `scripts/build` and recreate the agents (a plain restart does not pick up a new image). Do not add `config/pi/models.json`: `gen-compose` refuses, since the proxy's file would hide it. |
+| Fleet-wide model config | Edit `config/pi/` (see [config/pi/README.md](config/pi/README.md)), then `scripts/build`, `scripts/gen-compose` and recreate the agents (a plain restart does not pick up a new image). |
 | Type image (toolchain, type instructions) | Edit `images/agent-<type>/`, rebuild, recreate all agents of that type. |
 | Extra agent env | Edit `secrets/<name>.env`, `sudo docker compose up -d piweb-<name>`. |
 
@@ -322,25 +326,26 @@ Roll back by deploying the previous commit; old images stay on disk until pruned
 
 v1 had a model credential in each `secrets/<agent>.env` and a gateway without a login. On the VM, in `/opt/malmrud-agent-infra`, after `git pull --ff-only`:
 
-1. Move the credential (use your agent's file; use `ANTHROPIC_API_KEY` if that is what you have), then remove it from every agent env file:
+1. Move the credential to the proxy, then remove it from every agent env file. Use your agent's file and your provider's variable; here an Anthropic token:
 
    ```sh
-   sudo sh -c 'umask 077; grep -h "^ANTHROPIC_OAUTH_TOKEN=" secrets/coder.env > secrets/llm-proxy.env'
-   sudo sed -i '/^ANTHROPIC_/d' secrets/coder.env secrets/cad.env
+   VAR=ANTHROPIC_OAUTH_TOKEN   # or OPENAI_API_KEY, OPENROUTER_API_KEY, ...
+   sudo sh -c "umask 077; grep -h '^$VAR=' secrets/coder.env > secrets/llm-proxy.env"
+   sudo sed -i "/^$VAR=/d" secrets/coder.env secrets/cad.env
    ```
 
 2. Run `sudo scripts/build && sudo scripts/gen-compose`.
 3. Set the password, in your own terminal: `sudo scripts/set-gateway-password`.
 4. Recreate the stack: `sudo docker compose up -d && sudo scripts/firewall-apply`. The UI is now `https://`.
-5. If anyone ran `/login` inside an agent, delete the `anthropic` entry in its `auth.json`.
-6. **Rotate the old credential**, which agents could read: make a new one (`claude setup-token` for a subscription, the console for an API key), revoke the old one, put the new one in `secrets/llm-proxy.env` and run `sudo docker compose up -d llm-proxy`.
+5. If anyone ran `/login` inside an agent, delete that provider's entry in its `auth.json`.
+6. **Rotate the old credential**, which agents could read: make a new one at your provider (`claude setup-token` for a Claude subscription), revoke the old one, put the new one in `secrets/llm-proxy.env` and run `sudo docker compose up -d --force-recreate llm-proxy`.
 
 ## Backup and restore
 
 What to back up:
 
 - `/srv/agents/` (workspaces, pi-web state, SSH keys, pi sessions), including `_gateway/data` (the machine list);
-- `/opt/malmrud-agent-infra/secrets/` (model credential, login hash, GitHub App key; **not in git**) and `.env`;
+- `/opt/malmrud-agent-infra/secrets/` (model credentials, login hash, GitHub App key; **not in git**) and `.env`;
 - the repo itself is in GitHub.
 
 Pull backups **from the VM host** to a target the agents cannot reach (restic or PBS snapshotting the data disk, versioned), never from inside an agent. Example:
@@ -362,9 +367,9 @@ Residual risks you accept:
 
 - A LAN (or tailnet) user who has the password gets a shell on every agent. There is one shared login.
 - There is no rate limit on password guesses, so use a long, random password.
-- A compromised agent can spend your quota through the proxy while it runs, but cannot read the credential. It can call any `/v1/` endpoint the credential allows; with an API key that includes account-wide resources such as uploaded files and message batches.
+- A compromised agent can spend your quota through the proxy while it runs, but cannot read the credentials. It can call the paths listed for each provider in `providers.conf`; for Anthropic that is all of `/v1/`, which with an API key includes account-wide resources such as uploaded files and message batches. It can reach any local model server you list there.
 - Basic auth on WebSockets is **untested on iOS/Safari**, which may not send the password there.
-- Anyone with Docker access on the VM can read the credential (`docker inspect`). The gateway containers and the VM can reach the proxy.
+- Anyone with Docker access on the VM can read the credentials (`docker inspect`). The gateway containers and the VM can reach the proxy.
 - All agents share one GitHub App key.
 
 **Verify on the VM** after install and after any firewall change: from an agent, `curl` to the gateway (`172.30.N.2:8504`), to another agent and to a LAN IP fails, and to the internet works; after `grant-lan`, `ssh` to the granted host works, and after `revoke-lan` it fails. `tests/net/netns-test.sh` covers the routed ruleset rootlessly, not the same-bridge path.
@@ -375,9 +380,10 @@ Residual risks you accept:
 - **401 in the browser, or the password prompt keeps coming back.** Wrong username or password, or a browser that remembers an old one (close it). To reset: `sudo scripts/set-gateway-password`, then `sudo docker compose up -d gateway-auth`. On iPhone, if the page loads but sessions never update, see the WebSocket risk above.
 - **UI unreachable, `gateway-auth` restarting.** `sudo docker compose logs gateway-auth`; most often the password is not set.
 - **Agents get no model answer.** Send a test request through the proxy: `sudo docker compose exec piweb-coder pi -p "Reply with PONG"`, then read `sudo docker compose logs llm-proxy`.
-  - `502`: the proxy cannot resolve or reach `api.anthropic.com`. After a host DNS change, `sudo docker compose restart llm-proxy`.
+  - `502`: the proxy cannot resolve or reach the provider. After a host DNS change, `sudo docker compose restart llm-proxy`.
   - `401`: the credential is wrong or expired; rotate it.
-  - The proxy keeps restarting: no credential, or both variables set, in `secrets/llm-proxy.env`.
+  - `403`: that provider has no credential in `secrets/llm-proxy.env` (or `gen-compose` and `up -d` were not rerun). `404`: a path not listed for it in `providers.conf`.
+  - The proxy keeps restarting: no credential, or two alternatives for one provider, in `secrets/llm-proxy.env`; its log says which.
   - No log line: check that `llm-proxy` is up and `sudo iptables -S PIWEB-FLEET` allows port 8080.
 - **No DNS or internet from an agent.** `firewall-apply` allows DNS only to the VM's non-loopback resolvers from `/etc/resolv.conf` (else `8.8.8.8,8.8.4.4,1.1.1.1`). If your VM resolves differently: `sudo PIWEB_DNS=<DNS server IP> scripts/firewall-apply` (and put the same `Environment=PIWEB_DNS=...` in the systemd unit).
 - **`firewall-apply` says it cannot enable `bridge-nf-call-iptables`.** `sudo modprobe br_netfilter && sudo sysctl -w net.bridge.bridge-nf-call-iptables=1`.
@@ -399,6 +405,7 @@ Residual risks you accept:
 | `images/base/` | Base image (node, pi, pi-web), `start.sh`, `pi-merge.sh`, global `AGENTS.md`, `bin/` helpers |
 | `images/agent-<type>/` | Per-type images (toolchain, `AGENTS.type.md`, optional `pi/*.json`) |
 | `images/llm-proxy/` | Credential proxy (nginx) |
+| `config/llm-proxy/` | Provider table of the credential proxy |
 | `images/gateway-auth/` | Login proxy (Caddy) |
 | `images/README.md` | Image build, ARGs, overlay details |
 | `agents/<name>/` | Optional per-agent overlay (`pi/`, `AGENTS.md`, `skills/`, `Dockerfile`) |

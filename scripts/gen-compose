@@ -23,6 +23,24 @@ gw_bind="$(yq -r '.gateway.bind // ""' "$AGENTS_YAML")"
 [[ -n "$gw_bind" ]] || die "gateway.bind is required in agents.yaml"
 [[ "$gw_bind" =~ ^[0-9.]+:[0-9]+$ ]] || die "gateway.bind must be ip:port, got '$gw_bind'"
 
+# Extra DNS names the gateway accepts in the Host header (localhost and IPs always work).
+# pi-web answers 403 to any other hostname.
+hosts_tag="$(yq -r '.gateway.hostnames | tag' "$AGENTS_YAML")"
+gw_hosts=""
+if [[ "$hosts_tag" != "!!null" ]]; then
+  [[ "$hosts_tag" == "!!seq" ]] || die "gateway.hostnames must be a list"
+  hosts_len="$(yq -r '.gateway.hostnames | length' "$AGENTS_YAML")"
+  label='[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?'
+  for ((i = 0; i < hosts_len; i++)); do
+    h="$(yq -r ".gateway.hostnames[$i]" "$AGENTS_YAML")"
+    # A leading dot allows the domain and all its subdomains.
+    [[ "$(yq -r ".gateway.hostnames[$i] | tag" "$AGENTS_YAML")" == "!!str" \
+      && ${#h} -le 253 && "$h" =~ ^\.?$label(\.$label)*$ ]] \
+      || die "gateway.hostnames: '$h' is not a hostname (no URL, port or wildcard)"
+    gw_hosts+="${gw_hosts:+,}\"$h\""
+  done
+fi
+
 # name type subnet ip mem_limit cpus
 rows="$(yq -r '.agents[] | [.name, .type, .subnet, .ip, .mem_limit, .cpus] | @tsv' "$AGENTS_YAML")"
 
@@ -32,7 +50,8 @@ GH_PEM="$SECRETS_DIR/github-app.pem"
 GH_ENV="$SECRETS_DIR/github-app.env"
 
 # Shared per-service settings (env + healthcheck + hardening).
-# Optional $1 $2 = agent name and type: adds AGENT_NAME / AGENT_TYPE (not for the gateway).
+# $1 = JSON list body of the hostnames pi-web accepts (PI_WEB_HOST_ACCESS).
+# Optional $2 $3 = agent name and type: adds AGENT_NAME / AGENT_TYPE (not for the gateway).
 common() {
   cat <<EOC
     init: true
@@ -42,12 +61,13 @@ common() {
     environment:
       PI_WEB_HOST: "0.0.0.0"
       PI_WEB_PORT: "$AGENT_PORT"
+      PI_WEB_HOST_ACCESS: '{"mode":"restricted","hosts":[$1]}'
       PI_WEB_DATA_DIR: "$CONTAINER_DATA/pi-web"
       HOME: "$CONTAINER_DATA/home"
       XDG_CONFIG_HOME: "$CONTAINER_DATA/config"
       PI_CODING_AGENT_DIR: "$CONTAINER_DATA/home/.pi/agent"
-${1:+      AGENT_NAME: \"$1\"
-      AGENT_TYPE: \"$2\"
+${2:+      AGENT_NAME: \"$2\"
+      AGENT_TYPE: \"$3\"
       INFRA_REPO: \"$INFRA_REPO\"
 }    healthcheck:
       test: ["CMD", "curl", "-fsS", "$HEALTHCHECK_URL"]
@@ -99,7 +119,7 @@ while IFS=$'\t' read -r name type subnet ip mem cpus; do
   piweb-$name:
     image: $image:\${PIWEB_TAG}
     container_name: piweb-$name
-$(common "$name" "$type")
+$(common "\"piweb-$name\"" "$name" "$type")
     pids_limit: $PIDS_LIMIT
     mem_limit: $mem
     cpus: $cpus
@@ -124,7 +144,7 @@ services:
   gateway:
     image: piweb/base:\${PIWEB_TAG}
     container_name: piweb-gateway
-$(common)
+$(common "$gw_hosts")
     ports:
       - "$gw_bind:$AGENT_PORT"
     volumes:

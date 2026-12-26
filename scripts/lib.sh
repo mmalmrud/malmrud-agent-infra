@@ -10,9 +10,6 @@ AGENTS_ROOT="${AGENTS_ROOT:-/srv/agents}"
 PIWEB_TAG="${PIWEB_TAG:-$(date +%Y-%m)}"
 export AGENTS_ROOT PIWEB_TAG
 
-# Env var name inside secrets/<name>.env (may be renamed later).
-export API_KEY_VAR="ANTHROPIC_API_KEY"
-
 # Pin PIWEB_TAG for plain `docker compose` use: write .env (compose reads it) unless
 # $1 = force or it has no PIWEB_TAG yet. An exported PIWEB_TAG still overrides at runtime.
 pin_tag() {

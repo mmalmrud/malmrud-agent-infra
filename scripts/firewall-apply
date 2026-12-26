@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# firewall-apply: rebuild the PIWEB-FLEET iptables chain from agents.yaml.
+#
+# Atomic + idempotent: the whole chain is (re)declared and filled inside ONE
+# iptables-restore --noflush transaction, so there is never a moment with a
+# half-built chain. The jump from DOCKER-USER (inserted first) is ensured after.
+#
+# Rules, matched on the agent IP only (-s <ip>): the gateway lives in the same /24
+# (.2) and its own traffic must never match:
+#   1. ACCEPT ESTABLISHED,RELATED
+#   2. ACCEPT DNS (udp/tcp 53) to the upstream resolvers
+#   3. ACCEPT each lan_grant (agent ip -> grant ip:port, tcp)
+#   4. DROP NEW connections agent -> gateway (.2 of its subnet)   [CRITICAL]
+#   5. DROP RFC1918, 100.64/10, link-local destinations
+#   6. RETURN (internet allowed)
+#
+# Rule 4 and bridge netfilter: agent and gateway sit on the SAME bridge, so
+# agent->gateway frames are switched at L2 and only traverse iptables FORWARD
+# (and thus DOCKER-USER) if br_netfilter is loaded and
+# net.bridge.bridge-nf-call-iptables=1. This script loads the module and sets
+# the sysctl (and refuses to continue if it cannot), and persists nothing:
+# the systemd unit re-runs this on every boot. Do NOT set enable_icc=false:
+# that would block the gateway->agent direction too.
+#
+# Env: AGENTS_YAML (default <repo>/agents.yaml), PIWEB_DNS (comma list of
+# upstream resolvers; default: non-loopback nameservers in /etc/resolv.conf,
+# else 1.1.1.1,9.9.9.9), PIWEB_CHAIN (default PIWEB-FLEET).
+# Usage: firewall-apply [--dry-run]
+set -euo pipefail
+
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+yaml="${AGENTS_YAML:-$repo/agents.yaml}"
+chain="${PIWEB_CHAIN:-PIWEB-FLEET}"
+dry=0
+case "${1:-}" in
+  --dry-run) dry=1 ;;
+  "") ;;
+  *) echo "usage: $0 [--dry-run]" >&2; exit 2 ;;
+esac
+
+if [[ $dry -eq 0 && $EUID -ne 0 ]]; then
+  echo "firewall-apply: must run as root" >&2; exit 1
+fi
+command -v yq >/dev/null || { echo "firewall-apply: yq v4 required" >&2; exit 1; }
+[[ -f $yaml ]] || { echo "firewall-apply: $yaml not found" >&2; exit 1; }
+
+# --- upstream DNS list
+dns_list="${PIWEB_DNS:-}"
+if [[ -z $dns_list && -r /etc/resolv.conf ]]; then
+  dns_list="$(awk '$1=="nameserver" && $2 !~ /^127\./ && $2 !~ /:/ {printf "%s%s", s, $2; s=","}' /etc/resolv.conf)"
+fi
+dns_list="${dns_list:-1.1.1.1,9.9.9.9}"
+IFS=',' read -r -a dns <<<"$dns_list"
+
+# --- build the restore document
+doc=""
+add() { doc+="$*"$'\n'; }
+add "*filter"
+add ":$chain - [0]"
+
+mapfile -t names < <(yq -r '.agents[].name' "$yaml")
+for name in "${names[@]}"; do
+  export N="$name"
+  ip="$(yq -r '.agents[] | select(.name == strenv(N)) | .ip' "$yaml")"
+  subnet="$(yq -r '.agents[] | select(.name == strenv(N)) | .subnet' "$yaml")"
+  gw="${subnet%.*}.2"   # /24 per agent; gateway is always .2
+  add "# --- agent $name ($ip, $subnet)"
+  add "-A $chain -s $ip -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT"
+  for d in "${dns[@]}"; do
+    add "-A $chain -s $ip -d $d -p udp --dport 53 -j ACCEPT"
+    add "-A $chain -s $ip -d $d -p tcp --dport 53 -j ACCEPT"
+  done
+  while IFS=$'\t' read -r gip gport; do
+    [[ -z $gip ]] && continue
+    add "-A $chain -s $ip -d $gip -p tcp --dport $gport -j ACCEPT"
+  done < <(yq -r '.agents[] | select(.name == strenv(N)) | (.lan_grants // [])[] | [.ip, .port] | @tsv' "$yaml")
+  add "-A $chain -s $ip -d $gw -m conntrack --ctstate NEW -j DROP"
+  for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 169.254.0.0/16; do
+    add "-A $chain -s $ip -d $net -j DROP"
+  done
+  add "-A $chain -s $ip -j RETURN"
+done
+add "COMMIT"
+
+if [[ $dry -eq 1 ]]; then
+  printf '%s' "$doc"
+  echo "# would ensure: iptables -I DOCKER-USER 1 -j $chain; modprobe br_netfilter; sysctl net.bridge.bridge-nf-call-iptables=1"
+  exit 0
+fi
+
+# --- bridge netfilter (needed so agent->gateway on the same bridge hits rule 4)
+modprobe br_netfilter 2>/dev/null || true
+if ! sysctl -qw net.bridge.bridge-nf-call-iptables=1 2>/dev/null; then
+  echo "firewall-apply: cannot enable net.bridge.bridge-nf-call-iptables; rule 4 would not work" >&2
+  exit 1
+fi
+
+iptables -n -L DOCKER-USER >/dev/null 2>&1 || {
+  echo "firewall-apply: DOCKER-USER chain missing (is docker running?)" >&2; exit 1; }
+printf '%s' "$doc" | iptables-restore --noflush
+if ! iptables -C DOCKER-USER -j "$chain" 2>/dev/null; then
+  iptables -I DOCKER-USER 1 -j "$chain"
+fi
+echo "firewall-apply: $chain applied (${#names[@]} agents)"

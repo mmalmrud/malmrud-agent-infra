@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# revoke-lan <agent> <ip> [port]
+# Removes lan_grant(s) from agents.yaml and re-applies the firewall.
+set -euo pipefail
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+yaml="${AGENTS_YAML:-$repo/agents.yaml}"
+[[ $# -ge 2 ]] || { echo "usage: $0 <agent> <ip> [port]" >&2; exit 2; }
+agent="$1" ip="$2" port="${3:-}"
+[[ -z $port || $port =~ ^[0-9]+$ ]] || { echo "bad port: $port" >&2; exit 2; }
+export A="$agent" GIP="$ip" GPORT="${port:-0}"
+[[ -n "$(yq '.agents[] | select(.name == strenv(A)) | .name' "$yaml")" ]] || { echo "unknown agent: $agent" >&2; exit 1; }
+if [[ -z $port ]]; then
+  yq -i '(.agents[] | select(.name == strenv(A)) | .lan_grants) |= map(select(.ip != strenv(GIP)))' "$yaml"
+else
+  yq -i '(.agents[] | select(.name == strenv(A)) | .lan_grants) |= map(select(.ip != strenv(GIP) or .port != (strenv(GPORT) | tonumber)))' "$yaml"
+fi
+"$repo/scripts/firewall-apply"
+echo
+echo "Revoked: $agent -> $ip${port:+:$port}"
+echo "REMINDER: also remove the 'agent-$agent' key line from authorized_keys on $ip."

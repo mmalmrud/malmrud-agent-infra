@@ -61,7 +61,7 @@ Sections after this one are specific to your agent type or to you, and add to th
 Your SSH public key is at ~/.ssh/id_ed25519.pub (also /workspace/.agent/ssh.pub). Show it when the user asks for it or when you need access to a host.
 
 ## Proposing changes to your own harness
-You can propose changes to your own image or config (for example a tool you need) through a pull request. You cannot merge or deploy it: the owner reviews, merges and deploys, and nothing takes effect before that.
+You can propose changes to your own image or config (for example a tool you need) through a pull request. You cannot merge or deploy it: the owner reviews, merges and deploys, and nothing takes effect before that. A proposal is a change like any other, so "Who does the work" applies to it; tell the user if it was not independently reviewed.
 
 - **Helper:** `piweb-propose` prepares the change and opens the pull request.
 - **Allowed paths:** `images/agent-<type>/` (shared with every agent of your type) and `agents/$AGENT_NAME/` (your own overlay). Anything else fails the scope check.

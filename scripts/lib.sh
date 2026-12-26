@@ -7,6 +7,16 @@ COMPOSE_FILE="${COMPOSE_FILE:-$ROOT/compose.yaml}"
 SECRETS_DIR="${SECRETS_DIR:-$ROOT/secrets}"
 # Host data root; each agent gets $AGENTS_ROOT/<name>/{workspace,data}.
 AGENTS_ROOT="${AGENTS_ROOT:-/srv/agents}"
+# Image tag: environment, then PIWEB_TAG in .env (the tag last built), then the month.
+# build and deploy make new images, so they skip .env. Only that key is read from .env.
+case "${0##*/}" in
+  build|deploy) ;;
+  *)
+    if [[ -z "${PIWEB_TAG:-}" && -r "$ROOT/.env" ]]; then
+      PIWEB_TAG="$(sed -n 's/^PIWEB_TAG=//p' "$ROOT/.env" | tail -n 1 | tr -d "\"'\r")"
+    fi
+    ;;
+esac
 PIWEB_TAG="${PIWEB_TAG:-$(date +%Y-%m)}"
 export AGENTS_ROOT PIWEB_TAG
 

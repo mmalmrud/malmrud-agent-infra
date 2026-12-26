@@ -1,0 +1,13 @@
+# Fleet definition. Managed by scripts/new-agent and scripts/remove-agent;
+# lan_grants are managed by scripts/grant-lan and scripts/revoke-lan.
+gateway:
+  ip: 172.30.0.2
+  bind: 127.0.0.1:8504
+agents:
+  - name: example
+    type: agent-a
+    subnet: 172.30.1.0/24
+    ip: 172.30.1.10
+    mem_limit: 4g
+    cpus: 2
+    lan_grants: []

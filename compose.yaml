@@ -1,0 +1,71 @@
+# GENERATED FILE - DO NOT EDIT. Source: agents.yaml. Regenerate with scripts/gen-compose.
+# Committed so changes can be diffed.
+name: piweb
+services:
+  # Gateway: joins every agent network at .2; the only service that publishes a port.
+  gateway:
+    image: piweb/gateway:${PIWEB_TAG}
+    container_name: piweb-gateway
+    init: true
+    restart: unless-stopped
+    user: "1000:1000"
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      PI_WEB_HOST: "0.0.0.0"
+      PI_WEB_PORT: "8504"
+      PI_WEB_DATA_DIR: "/data/pi-web"
+      HOME: "/data/home"
+      XDG_CONFIG_HOME: "/data/config"
+      PI_CODING_AGENT_DIR: "/data/home/.pi/agent"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8504/api/pi-web/runtime"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    ports:
+      - "127.0.0.1:8504:8504"
+    volumes:
+      - ${AGENTS_ROOT:-/srv/agents}/_gateway/data:/data
+    networks:
+      net-example:
+        ipv4_address: 172.30.1.2
+
+  piweb-example:
+    image: piweb/agent-a:${PIWEB_TAG}
+    container_name: piweb-example
+    init: true
+    restart: unless-stopped
+    user: "1000:1000"
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      PI_WEB_HOST: "0.0.0.0"
+      PI_WEB_PORT: "8504"
+      PI_WEB_DATA_DIR: "/data/pi-web"
+      HOME: "/data/home"
+      XDG_CONFIG_HOME: "/data/config"
+      PI_CODING_AGENT_DIR: "/data/home/.pi/agent"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8504/api/pi-web/runtime"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    pids_limit: 512
+    mem_limit: 4g
+    cpus: 2
+    env_file: secrets/example.env
+    volumes:
+      - ${AGENTS_ROOT:-/srv/agents}/example/workspace:/workspace
+      - ${AGENTS_ROOT:-/srv/agents}/example/data:/data
+    networks:
+      net-example:
+        ipv4_address: 172.30.1.10
+
+networks:
+  net-example:
+    name: net-example
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.1.0/24

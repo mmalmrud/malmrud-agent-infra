@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Usage: new-agent <name> <type> [--mem 4g] [--cpus 2] [--no-up]
+set -euo pipefail
+# shellcheck source-path=SCRIPTDIR source=lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+usage() { echo "usage: $0 <name> <type> [--mem 4g] [--cpus 2] [--no-up]" >&2; exit 2; }
+
+mem="4g"; cpus="2"; no_up=0; pos=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --mem)   [[ $# -ge 2 ]] || usage; mem="$2"; shift 2 ;;
+    --cpus)  [[ $# -ge 2 ]] || usage; cpus="$2"; shift 2 ;;
+    --no-up) no_up=1; shift ;;
+    -h|--help) usage ;;
+    -*) usage ;;
+    *) pos+=("$1"); shift ;;
+  esac
+done
+[[ ${#pos[@]} -eq 2 ]] || usage
+name="${pos[0]}"; type="${pos[1]}"
+
+require_yq
+validate_name "$name"
+[[ "$type" =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "invalid type '$type'"
+[[ "$mem" =~ ^[0-9]+[kmgKMG]?$ ]] || die "invalid --mem '$mem'"
+[[ "$cpus" =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "invalid --cpus '$cpus'"
+[[ -f "$AGENTS_YAML" ]] || die "$AGENTS_YAML not found"
+[[ -d "$ROOT/images/$type" ]] || warn "images/$type not found; make sure piweb/$type is built"
+
+if agent_exists "$name"; then die "agent '$name' already exists in agents.yaml"; fi
+
+# Allocate the lowest free 172.30.<n>.0/24 with n >= 1.
+used="$(yq -r '.agents[].subnet' "$AGENTS_YAML")"
+n=1
+while grep -qx "172.30.$n.0/24" <<< "$used"; do n=$((n + 1)); done
+[[ $n -le 254 ]] || die "no free /24 left in 172.30.0.0/16"
+subnet="172.30.$n.0/24"
+ip="172.30.$n.10"
+
+# Secrets file (kept if it already exists). pi-web has no inbound auth: isolation is network-only.
+mkdir -p "$SECRETS_DIR"; chmod 700 "$SECRETS_DIR"
+envfile="$SECRETS_DIR/$name.env"
+if [[ -e "$envfile" ]]; then
+  warn "$envfile already exists; keeping it"
+else
+  ( umask 077; printf '%s=\n' "$API_KEY_VAR" > "$envfile" )
+  chmod 600 "$envfile"
+fi
+
+# Data dirs (data = pi-web state, pi agent dir, ~/.ssh under /data/home; plus the gateway's).
+dirs=("$AGENTS_ROOT/$name" "$AGENTS_ROOT/$name/workspace" "$AGENTS_ROOT/$name/data"
+      "$AGENTS_ROOT/_gateway" "$AGENTS_ROOT/_gateway/data")
+mkdir -p "${dirs[@]}"
+chown 1000:1000 "${dirs[@]}" 2>/dev/null \
+  || warn "could not chown $AGENTS_ROOT/$name to 1000:1000 (run as root / with sudo)"
+
+# Register in agents.yaml.
+NAME="$name" TYPE="$type" SUBNET="$subnet" IP="$ip" MEM="$mem" CPUS="$cpus" yq -i \
+  '.agents += [{"name": strenv(NAME), "type": strenv(TYPE), "subnet": strenv(SUBNET), "ip": strenv(IP), "mem_limit": strenv(MEM), "cpus": env(CPUS), "lan_grants": []}]' \
+  "$AGENTS_YAML"
+
+"$ROOT/scripts/gen-compose"
+
+if [[ $no_up -eq 0 ]]; then
+  have_docker || die "docker compose not available (use --no-up)"
+  (cd "$ROOT" && docker compose up -d "piweb-$name")
+  # Gateway must join the new network too.
+  (cd "$ROOT" && docker compose up -d gateway) || warn "could not update gateway"
+else
+  info "--no-up: skipping docker compose up"
+fi
+run_firewall_apply
+
+gw_bind="$(yq -r '.gateway.bind' "$AGENTS_YAML")"
+echo
+echo "Agent '$name' created (IP $ip, network net-$name)."
+echo "  Gateway UI: http://$gw_bind"
+echo "  Register http://piweb-$name:8504 in the gateway, no token needed."
+echo "  Set $API_KEY_VAR in $envfile, then: docker compose up -d piweb-$name"

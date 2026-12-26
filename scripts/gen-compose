@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# Generate compose.yaml from agents.yaml (yq v4). Usage: gen-compose [output-file]
+set -euo pipefail
+# shellcheck source-path=SCRIPTDIR source=lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+require_yq
+
+# In-container paths and settings (the image pair may adjust these).
+CONTAINER_WORKSPACE="/workspace"
+CONTAINER_DATA="/data"
+AGENT_PORT=8504
+PIDS_LIMIT=512
+AGENT_USER="1000:1000"
+GATEWAY_DATA_DIR="_gateway"   # host: $AGENTS_ROOT/_gateway/data
+HEALTHCHECK_URL="http://127.0.0.1:$AGENT_PORT/api/pi-web/runtime"
+
+out="${1:-$COMPOSE_FILE}"
+[[ -f "$AGENTS_YAML" ]] || die "$AGENTS_YAML not found"
+
+gw_bind="$(yq -r '.gateway.bind // ""' "$AGENTS_YAML")"
+[[ -n "$gw_bind" ]] || die "gateway.bind is required in agents.yaml"
+[[ "$gw_bind" =~ ^[0-9.]+:[0-9]+$ ]] || die "gateway.bind must be ip:port, got '$gw_bind'"
+
+# name type subnet ip mem_limit cpus
+rows="$(yq -r '.agents[] | [.name, .type, .subnet, .ip, .mem_limit, .cpus] | @tsv' "$AGENTS_YAML")"
+
+# Shared per-service settings (env + healthcheck + hardening).
+common() {
+  cat <<EOC
+    init: true
+    restart: unless-stopped
+    user: "$AGENT_USER"
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      PI_WEB_HOST: "0.0.0.0"
+      PI_WEB_PORT: "$AGENT_PORT"
+      PI_WEB_DATA_DIR: "$CONTAINER_DATA/pi-web"
+      HOME: "$CONTAINER_DATA/home"
+      XDG_CONFIG_HOME: "$CONTAINER_DATA/config"
+      PI_CODING_AGENT_DIR: "$CONTAINER_DATA/home/.pi/agent"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "$HEALTHCHECK_URL"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+EOC
+}
+
+tmp="$(mktemp)"
+trap 'rm -f "$tmp" "$tmp.gw"' EXIT
+
+names=()
+nets_block=""
+svc_block=""
+net_defs=""
+while IFS=$'\t' read -r name type subnet ip mem cpus; do
+  [[ -n "$name" ]] || continue
+  validate_name "$name"
+  [[ "$type" =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "agent $name: bad type '$type'"
+  [[ "$subnet" =~ ^([0-9]{1,3}\.){3}0/24$ ]] || die "agent $name: bad subnet '$subnet' (need a.b.c.0/24)"
+  [[ "$ip" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || die "agent $name: bad ip '$ip'"
+  [[ "$mem" =~ ^[0-9]+[kmgKMG]?$ ]] || die "agent $name: bad mem_limit '$mem'"
+  [[ "$cpus" =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "agent $name: bad cpus '$cpus'"
+  for n in "${names[@]}"; do [[ "$n" != "$name" ]] || die "duplicate agent name $name"; done
+  names+=("$name")
+  prefix="${subnet%.0/24}"
+
+  nets_block+="      net-$name:
+        ipv4_address: $prefix.2
+"
+  net_defs+="  net-$name:
+    name: net-$name
+    driver: bridge
+    ipam:
+      config:
+        - subnet: $subnet
+"
+  svc_block+="
+  piweb-$name:
+    image: piweb/$type:\${PIWEB_TAG}
+    container_name: piweb-$name
+$(common)
+    pids_limit: $PIDS_LIMIT
+    mem_limit: $mem
+    cpus: $cpus
+    env_file: secrets/$name.env
+    volumes:
+      - \${AGENTS_ROOT:-/srv/agents}/$name/workspace:$CONTAINER_WORKSPACE
+      - \${AGENTS_ROOT:-/srv/agents}/$name/data:$CONTAINER_DATA
+    networks:
+      net-$name:
+        ipv4_address: $ip
+"
+done <<< "$rows"
+
+{
+  cat <<HDR
+# GENERATED FILE - DO NOT EDIT. Source: agents.yaml. Regenerate with scripts/gen-compose.
+# Committed so changes can be diffed.
+name: piweb
+services:
+  # Gateway: joins every agent network at .2; the only service that publishes a port.
+  gateway:
+    image: piweb/gateway:\${PIWEB_TAG}
+    container_name: piweb-gateway
+$(common)
+    ports:
+      - "$gw_bind:$AGENT_PORT"
+    volumes:
+      - \${AGENTS_ROOT:-/srv/agents}/$GATEWAY_DATA_DIR/data:$CONTAINER_DATA
+HDR
+  if [[ -n "$nets_block" ]]; then
+    echo "    networks:"
+    printf '%s' "$nets_block"
+  fi
+  printf '%s' "$svc_block"
+  if [[ -n "$net_defs" ]]; then
+    echo
+    echo "networks:"
+    printf '%s' "$net_defs"
+  fi
+} > "$tmp"
+
+mv "$tmp" "$out"
+chmod 644 "$out"
+info "wrote $out (${#names[@]} agent(s))"

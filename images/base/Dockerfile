@@ -21,8 +21,8 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 COPY --from=build /usr/local/lib/node_modules /usr/local/lib/node_modules
-RUN ln -s /usr/local/lib/node_modules/@jmfederico/pi-web/dist/bin/pi-web.sh /usr/local/bin/pi-web 2>/dev/null || true \
- && ln -s /usr/local/lib/node_modules/@earendil-works/pi-coding-agent/dist/cli.js /usr/local/bin/pi 2>/dev/null || true
+# Recreate the global bin links (npm made them in the build stage only).
+RUN node -e 'const fs=require("fs"),path=require("path");const root="/usr/local/lib/node_modules";for(const pkg of ["@earendil-works/pi-coding-agent","@jmfederico/pi-web"]){const j=JSON.parse(fs.readFileSync(path.join(root,pkg,"package.json")));const bin=typeof j.bin==="string"?{[j.name.split("/").pop()]:j.bin}:(j.bin||{});for(const [n,t] of Object.entries(bin)){const tgt=path.join(root,pkg,t);fs.chmodSync(tgt,0o755);fs.symlinkSync(tgt,path.join("/usr/local/bin",n))}}'
 
 COPY AGENTS.md /opt/piweb/AGENTS.md
 COPY start.sh /usr/local/bin/start.sh

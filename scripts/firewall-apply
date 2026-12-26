@@ -22,15 +22,22 @@
 # the systemd unit re-runs this on every boot. Do NOT set enable_icc=false:
 # that would block the gateway->agent direction too.
 #
+# INPUT chain: PIWEB-FLEET-INPUT (jumped to from INPUT) drops NEW connections from
+# agent IPs to the VM itself (sshd, anything on docker0/bridge .1), so an agent can
+# reach no host service. DNS needs no INPUT allow: docker's embedded resolver
+# (127.0.0.11) lives in the container netns and forwards upstream via FORWARD.
+# Built in the same atomic restore transaction as PIWEB-FLEET.
+#
 # Env: AGENTS_YAML (default <repo>/agents.yaml), PIWEB_DNS (comma list of
 # upstream resolvers; default: non-loopback nameservers in /etc/resolv.conf,
-# else 1.1.1.1,9.9.9.9), PIWEB_CHAIN (default PIWEB-FLEET).
+# else 8.8.8.8,8.8.4.4,1.1.1.1), PIWEB_CHAIN (default PIWEB-FLEET).
 # Usage: firewall-apply [--dry-run]
 set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 yaml="${AGENTS_YAML:-$repo/agents.yaml}"
 chain="${PIWEB_CHAIN:-PIWEB-FLEET}"
+chain_in="$chain-INPUT"
 dry=0
 case "${1:-}" in
   --dry-run) dry=1 ;;
@@ -49,7 +56,8 @@ dns_list="${PIWEB_DNS:-}"
 if [[ -z $dns_list && -r /etc/resolv.conf ]]; then
   dns_list="$(awk '$1=="nameserver" && $2 !~ /^127\./ && $2 !~ /:/ {printf "%s%s", s, $2; s=","}' /etc/resolv.conf)"
 fi
-dns_list="${dns_list:-1.1.1.1,9.9.9.9}"
+# fallback = what docker uses when the host resolver is loopback-only (8.8.8.8/8.8.4.4)
+dns_list="${dns_list:-8.8.8.8,8.8.4.4,1.1.1.1}"
 IFS=',' read -r -a dns <<<"$dns_list"
 
 # --- build the restore document
@@ -57,6 +65,7 @@ doc=""
 add() { doc+="$*"$'\n'; }
 add "*filter"
 add ":$chain - [0]"
+add ":$chain_in - [0]"
 
 mapfile -t names < <(yq -r '.agents[].name' "$yaml")
 for name in "${names[@]}"; do
@@ -79,12 +88,13 @@ for name in "${names[@]}"; do
     add "-A $chain -s $ip -d $net -j DROP"
   done
   add "-A $chain -s $ip -j RETURN"
+  add "-A $chain_in -s $ip -m conntrack --ctstate NEW -j DROP"
 done
 add "COMMIT"
 
 if [[ $dry -eq 1 ]]; then
   printf '%s' "$doc"
-  echo "# would ensure: iptables -I DOCKER-USER 1 -j $chain; modprobe br_netfilter; sysctl net.bridge.bridge-nf-call-iptables=1"
+  echo "# would ensure: iptables -I DOCKER-USER 1 -j $chain; iptables -I INPUT 1 -j $chain_in; modprobe br_netfilter; sysctl net.bridge.bridge-nf-call-iptables=1"
   exit 0
 fi
 
@@ -100,5 +110,8 @@ iptables -n -L DOCKER-USER >/dev/null 2>&1 || {
 printf '%s' "$doc" | iptables-restore --noflush
 if ! iptables -C DOCKER-USER -j "$chain" 2>/dev/null; then
   iptables -I DOCKER-USER 1 -j "$chain"
+fi
+if ! iptables -C INPUT -j "$chain_in" 2>/dev/null; then
+  iptables -I INPUT 1 -j "$chain_in"
 fi
 echo "firewall-apply: $chain applied (${#names[@]} agents)"

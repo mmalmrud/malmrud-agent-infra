@@ -3,10 +3,14 @@
 #   sudo cp systemd/piweb-firewall.service /etc/systemd/system/
 #   sudo systemctl daemon-reload && sudo systemctl enable --now piweb-firewall
 # Edit ExecStart if the repo is elsewhere. PartOf=docker.service means a Docker
+# NOTE boot window: containers with a restart policy start inside dockerd startup and
+# After=docker.service does not wait for them, so agents are unfiltered until this unit runs
+# (seconds). Accepted for the hygiene threat model.
 # restart restarts this unit too, which re-applies the rules (Docker recreates
 # DOCKER-USER empty on restart).
 [Unit]
 Description=Apply pi-web fleet firewall (PIWEB-FLEET)
+Wants=network-online.target
 After=docker.service network-online.target
 Requires=docker.service
 PartOf=docker.service

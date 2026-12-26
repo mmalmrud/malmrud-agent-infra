@@ -7,14 +7,28 @@ yaml="${AGENTS_YAML:-$repo/agents.yaml}"
 [[ $# -ge 2 ]] || { echo "usage: $0 <agent> <ip> [port]" >&2; exit 2; }
 agent="$1" ip="$2" port="${3:-}"
 [[ -z $port || $port =~ ^[0-9]+$ ]] || { echo "bad port: $port" >&2; exit 2; }
+real_yaml="$yaml"
+work="$(mktemp)"; trap 'rm -f "$work"' EXIT
+cp "$real_yaml" "$work"; yaml="$work"   # commit only after firewall-apply succeeds
 export A="$agent" GIP="$ip" GPORT="${port:-0}"
 [[ -n "$(yq '.agents[] | select(.name == strenv(A)) | .name' "$yaml")" ]] || { echo "unknown agent: $agent" >&2; exit 1; }
+sel='.agents[] | select(.name == strenv(A)) | .lan_grants[] | select(.ip == strenv(GIP)'
+if [[ -z $port ]]; then before="$(yq "$sel) | .ip" "$yaml" | wc -l)"; else before="$(yq "$sel and .port == (strenv(GPORT) | tonumber)) | .ip" "$yaml" | wc -l)"; fi
+if [[ $before -eq 0 ]]; then echo "no matching grant for $agent -> $ip${port:+:$port}" >&2; exit 1; fi
 if [[ -z $port ]]; then
   yq -i '(.agents[] | select(.name == strenv(A)) | .lan_grants) |= map(select(.ip != strenv(GIP)))' "$yaml"
 else
   yq -i '(.agents[] | select(.name == strenv(A)) | .lan_grants) |= map(select(.ip != strenv(GIP) or .port != (strenv(GPORT) | tonumber)))' "$yaml"
 fi
-"$repo/scripts/firewall-apply"
+agent_ip="$(yq '.agents[] | select(.name == strenv(A)) | .ip' "$yaml")"
+AGENTS_YAML="$yaml" "$repo/scripts/firewall-apply"
+cat "$yaml" > "$real_yaml"
+# ESTABLISHED is accepted, so kill live connections to the revoked target
+if command -v conntrack >/dev/null; then
+  conntrack -D -s "$agent_ip" -d "$ip" -p tcp ${port:+--dport "$port"} 2>/dev/null || true
+else
+  echo "WARNING: conntrack not installed; already-open connections to $ip survive until they close" >&2
+fi
 echo
 echo "Revoked: $agent -> $ip${port:+:$port}"
 echo "REMINDER: also remove the 'agent-$agent' key line from authorized_keys on $ip."

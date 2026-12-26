@@ -2,6 +2,8 @@
 # grant-lan <agent> <ip> <port> [note]
 # Adds a lan_grant to agents.yaml, re-applies the firewall, and prints the
 # agent's SSH pubkey plus a ready authorized_keys line for the receiving host.
+# agents.yaml is only updated after firewall-apply succeeds (so a non-root run changes nothing).
+# VM_IP defaults to the source address of the route to the grant IP (what the receiving host sees).
 # Env: AGENTS_YAML, AGENTS_DATA (default /srv/agents), VM_IP (else default route src).
 set -euo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -11,6 +13,9 @@ data="${AGENTS_DATA:-/srv/agents}"
 agent="$1" ip="$2" port="$3" note="${4:-}"
 [[ $ip =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || { echo "bad ip: $ip" >&2; exit 2; }
 [[ $port =~ ^[0-9]+$ && $port -ge 1 && $port -le 65535 ]] || { echo "bad port: $port" >&2; exit 2; }
+real_yaml="$yaml"
+work="$(mktemp)"; trap 'rm -f "$work"' EXIT
+cp "$real_yaml" "$work"; yaml="$work"   # edit a copy; commit only after firewall-apply succeeds
 export A="$agent" GIP="$ip" GPORT="$port" GNOTE="$note"
 [[ -n "$(yq '.agents[] | select(.name == strenv(A)) | .name' "$yaml")" ]] || { echo "unknown agent: $agent" >&2; exit 1; }
 if [[ -n "$(yq '.agents[] | select(.name == strenv(A)) | .lan_grants[] | select(.ip == strenv(GIP) and .port == (strenv(GPORT) | tonumber)) | .ip' "$yaml")" ]]; then
@@ -18,9 +23,10 @@ if [[ -n "$(yq '.agents[] | select(.name == strenv(A)) | .lan_grants[] | select(
 else
   yq -i '(.agents[] | select(.name == strenv(A)) | .lan_grants) += [{"ip": strenv(GIP), "port": (strenv(GPORT) | tonumber), "note": strenv(GNOTE)}]' "$yaml"
 fi
-"$repo/scripts/firewall-apply"
+AGENTS_YAML="$yaml" "$repo/scripts/firewall-apply"
+cat "$yaml" > "$real_yaml"
 
-vm_ip="${VM_IP:-$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<NF;i++) if($1=="1.1.1.1"||$i=="src") if($i=="src"){print $(i+1); exit}}')}"
+vm_ip="${VM_IP:-$(ip -4 route get "$ip" 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i=="src"){print $(i+1); exit}}')}"
 pub="$data/$agent/workspace/.agent/ssh.pub"
 echo
 echo "Granted: $agent -> $ip:$port (tcp) ${note:+($note)}"

@@ -38,10 +38,13 @@ ip route add 100.100.1.1/32 via 10.98.0.2; ip route add 8.8.8.8/32 via 10.98.0.2
 iptables -N DOCKER-USER; iptables -I FORWARD -j DOCKER-USER; iptables -A DOCKER-USER -j RETURN
 # apply (bypass root/sysctl/br_netfilter: --dry-run doc fed to restore, then jump)
 "$fw" --dry-run | grep -v '^# would' | iptables-restore --noflush
+n1=$(iptables -S PIWEB-FLEET | grep -c -- '-A')
 iptables -I DOCKER-USER 1 -j PIWEB-FLEET
+iptables -I INPUT 1 -j PIWEB-FLEET-INPUT
 # second apply must be idempotent
 "$fw" --dry-run | grep -v '^# would' | iptables-restore --noflush
-[[ $(iptables -S PIWEB-FLEET | grep -c ' -A ') -eq $(iptables -S PIWEB-FLEET | grep -c ' -A ') ]]
+n2=$(iptables -S PIWEB-FLEET | grep -c -- '-A')
+[[ $n1 -eq $n2 && $n1 -gt 0 ]] || { echo "FAIL idempotency: $n1 vs $n2"; exit 1; }
 echo "rules in chain: $(iptables -S PIWEB-FLEET | grep -c -- '-A')"
 
 pass=0; fail=0
@@ -64,6 +67,17 @@ expect() { # desc want(0/1) cmd...
 iptables -D DOCKER-USER -j PIWEB-FLEET
 expect "control: agent -> gateway works without firewall" 0 tcp "$A" 172.30.1.2 8504
 iptables -I DOCKER-USER 1 -j PIWEB-FLEET
+listen_host() { python3 -c "
+import socket,sys
+s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); s.bind(('172.30.1.1',2222)); s.listen(5)
+while True:
+    c,_=s.accept(); c.close()" & }
+listen_host; sleep 0.5
+iptables -D INPUT -j PIWEB-FLEET-INPUT
+expect "control: agent -> router/host 172.30.1.1:2222 works without INPUT chain" 0 tcp "$A" 172.30.1.1 2222
+iptables -I INPUT 1 -j PIWEB-FLEET-INPUT
+expect "agent -> router/host 172.30.1.1:2222 blocked" 1 tcp "$A" 172.30.1.1 2222
+expect "agent -> router/host 10.98.0.1:2222 (other iface) blocked" 1 tcp "$A" 10.98.0.1 2222
 expect "agent -> gateway :8504 NEW blocked"      1 tcp "$A" 172.30.1.2 8504
 expect "gateway -> agent :8504 allowed (+reply)" 0 tcp "$G" 172.30.1.10 8504
 expect "agent -> granted LAN 192.168.1.50:22"    0 tcp "$A" 192.168.1.50 22

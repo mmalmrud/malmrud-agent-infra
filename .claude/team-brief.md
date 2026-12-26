@@ -18,7 +18,7 @@ Read it in full before starting.
 - Contract between the pairs: `agents.yaml`. Fleet writes it, and the net scripts read it (with `yq` v4). The schema is fixed by the lead:
   ```yaml
   gateway:
-    ip: 172.30.0.2          # gateway's address on every agent network is .2 of that agent's subnet
+    # no ip key: the gateway is always .2 of each agent subnet
     bind: 127.0.0.1:8504     # host publish address
   agents:
     - name: proj-foo          # [a-z0-9-], unique; container = piweb-<name>, network = net-<name>

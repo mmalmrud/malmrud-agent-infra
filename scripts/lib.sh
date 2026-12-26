@@ -50,3 +50,12 @@ run_firewall_apply() {
     warn "scripts/firewall-apply not found; skipping firewall update"
   fi
 }
+
+# check_overlay_from DOCKERFILE TYPE: the first FROM must be `FROM piweb/<type>:${PIWEB_TAG}`.
+check_overlay_from() {
+  local first
+  first="$(grep -iE -m1 '^[[:space:]]*FROM[[:space:]]' "$1" || true)"
+  # shellcheck disable=SC2016
+  [[ "$first" =~ ^[Ff][Rr][Oo][Mm][[:space:]]+piweb/$2:\$\{PIWEB_TAG\}([[:space:]]+[Aa][Ss][[:space:]]+[A-Za-z0-9_.-]+)?[[:space:]]*$ ]] \
+    || die "$1: first FROM must be 'FROM piweb/$2:\${PIWEB_TAG}' (got: ${first:-none})"
+}

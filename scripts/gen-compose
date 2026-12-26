@@ -26,7 +26,13 @@ gw_bind="$(yq -r '.gateway.bind // ""' "$AGENTS_YAML")"
 # name type subnet ip mem_limit cpus
 rows="$(yq -r '.agents[] | [.name, .type, .subnet, .ip, .mem_limit, .cpus] | @tsv' "$AGENTS_YAML")"
 
+# GitHub App credentials for agents (PR workflow); only wired up when the files exist.
+INFRA_REPO="mmalmrud/malmrud-agent-infra"
+GH_PEM="$SECRETS_DIR/github-app.pem"
+GH_ENV="$SECRETS_DIR/github-app.env"
+
 # Shared per-service settings (env + healthcheck + hardening).
+# Optional $1 $2 = agent name and type: adds AGENT_NAME / AGENT_TYPE (not for the gateway).
 common() {
   cat <<EOC
     init: true
@@ -40,7 +46,10 @@ common() {
       HOME: "$CONTAINER_DATA/home"
       XDG_CONFIG_HOME: "$CONTAINER_DATA/config"
       PI_CODING_AGENT_DIR: "$CONTAINER_DATA/home/.pi/agent"
-    healthcheck:
+${1:+      AGENT_NAME: \"$1\"
+      AGENT_TYPE: \"$2\"
+      INFRA_REPO: \"$INFRA_REPO\"
+}    healthcheck:
       test: ["CMD", "curl", "-fsS", "$HEALTHCHECK_URL"]
       interval: 30s
       timeout: 5s
@@ -67,6 +76,14 @@ while IFS=$'\t' read -r name type subnet ip mem cpus; do
   for n in "${names[@]}"; do [[ "$n" != "$name" ]] || die "duplicate agent name $name"; done
   names+=("$name")
   prefix="${subnet%.0/24}"
+  # Per-agent overlay image when agents/<name>/ exists, else the type image.
+  image="piweb/$type"
+  [[ ! -d "$ROOT/agents/$name" ]] || image="piweb/overlay-$name"
+  env_files="      - secrets/$name.env"
+  [[ ! -f "$GH_ENV" ]] || env_files+=$'\n'"      - secrets/github-app.env"
+  extra_vols=""
+  [[ ! -f "$GH_PEM" ]] || extra_vols="      - ./secrets/github-app.pem:/run/secrets/github-app.pem:ro
+"
 
   nets_block+="      net-$name:
         ipv4_address: $prefix.2
@@ -80,17 +97,18 @@ while IFS=$'\t' read -r name type subnet ip mem cpus; do
 "
   svc_block+="
   piweb-$name:
-    image: piweb/$type:\${PIWEB_TAG}
+    image: $image:\${PIWEB_TAG}
     container_name: piweb-$name
-$(common)
+$(common "$name" "$type")
     pids_limit: $PIDS_LIMIT
     mem_limit: $mem
     cpus: $cpus
-    env_file: secrets/$name.env
+    env_file:
+$env_files
     volumes:
       - \${AGENTS_ROOT:-/srv/agents}/$name/workspace:$CONTAINER_WORKSPACE
       - \${AGENTS_ROOT:-/srv/agents}/$name/data:$CONTAINER_DATA
-    networks:
+${extra_vols}    networks:
       net-$name:
         ipv4_address: $ip
 "

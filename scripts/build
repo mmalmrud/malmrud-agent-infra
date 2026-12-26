@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build piweb/base, then every images/agent-*/ in order. Tag: $PIWEB_TAG (default YYYY-MM).
+# Build piweb/base, every images/agent-*/, then agents/<name>/ overlays (piweb/overlay-<name>). Tag: $PIWEB_TAG (default YYYY-MM).
 set -euo pipefail
 # shellcheck source-path=SCRIPTDIR source=lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -17,3 +17,35 @@ for dir in images/agent-*/; do
   info "building piweb/$t:$PIWEB_TAG"
   docker build -t "piweb/$t:$PIWEB_TAG" --build-arg "PIWEB_TAG=$PIWEB_TAG" "$dir"
 done
+
+# Per-agent overlays: agents/<name>/ for every agent in agents.yaml. A Dockerfile there is used
+# as-is (FROM piweb/<type>:${PIWEB_TAG}); with only pi/ or AGENTS.md a standard one is generated.
+if [[ -f "$AGENTS_YAML" ]]; then
+  require_yq
+  tmpdf=""
+  trap '[[ -z "$tmpdf" ]] || rm -f "$tmpdf"' EXIT
+  while IFS=$'\t' read -r name type; do
+    [[ -n "$name" ]] || continue
+    validate_name "$name"
+    odir="agents/$name"
+    [[ -d "$odir" ]] || continue
+    dockerfile="$odir/Dockerfile"
+    if [[ -f "$dockerfile" ]]; then
+      check_overlay_from "$dockerfile" "$type"
+    else
+      tmpdf="$(mktemp)"
+      {
+        echo "# syntax=docker/dockerfile:1"
+        echo "ARG PIWEB_TAG=latest"
+        echo "FROM piweb/$type:\${PIWEB_TAG}"
+        [[ ! -d "$odir/pi" ]] || echo "COPY pi/ /opt/piweb/pi.agent/"
+        [[ ! -f "$odir/AGENTS.md" ]] || echo "COPY AGENTS.md /opt/piweb/AGENTS.agent.md"
+      } > "$tmpdf"
+      dockerfile="$tmpdf"
+    fi
+    info "building piweb/overlay-$name:$PIWEB_TAG"
+    docker build -f "$dockerfile" -t "piweb/overlay-$name:$PIWEB_TAG" \
+      --build-arg "PIWEB_TAG=$PIWEB_TAG" "$odir"
+    [[ -z "$tmpdf" ]] || { rm -f "$tmpdf"; tmpdf=""; }
+  done < <(yq -r '.agents[] | [.name, .type] | @tsv' "$AGENTS_YAML")
+fi

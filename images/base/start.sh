@@ -20,17 +20,20 @@ cp "$HOME/.ssh/id_ed25519.pub" /workspace/.agent/ssh.pub
 # Global instructions: copied on EVERY start (not only first boot) so that
 # updating the image propagates new shared instructions to existing agents.
 # A type-specific file (/opt/piweb/AGENTS.type.md), if the type image ships one,
-# is appended after the shared base.
+# is appended after the shared base, then the per-agent one (/opt/piweb/AGENTS.agent.md).
 cp /opt/piweb/AGENTS.md "$PI_CODING_AGENT_DIR/AGENTS.md"
 if [ -f /opt/piweb/AGENTS.type.md ]; then
   { echo; cat /opt/piweb/AGENTS.type.md; } >> "$PI_CODING_AGENT_DIR/AGENTS.md"
 fi
+if [ -f /opt/piweb/AGENTS.agent.md ]; then
+  { echo; cat /opt/piweb/AGENTS.agent.md; } >> "$PI_CODING_AGENT_DIR/AGENTS.md"
+fi
 
-# Pi model/provider config: runtime <- base (/opt/piweb/pi) <- type (/opt/piweb/pi.type),
+# Pi model/provider config: runtime <- base (/opt/piweb/pi) <- type (/opt/piweb/pi.type) <- agent (/opt/piweb/pi.agent),
 # repo keys win, runtime-only keys survive. auth.json is never touched.
 # shellcheck source=pi-merge.sh disable=SC1091
 source /usr/local/lib/piweb/pi-merge.sh
-merge_pi_config /opt/piweb/pi /opt/piweb/pi.type "$PI_CODING_AGENT_DIR"
+merge_pi_config /opt/piweb/pi /opt/piweb/pi.type "$PI_CODING_AGENT_DIR" /opt/piweb/pi.agent
 
 STOPPING=0
 SESSIOND_PID=""

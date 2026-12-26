@@ -25,6 +25,21 @@ A type overrides by shipping `images/agent-<type>/pi/*.json` COPYed to `/opt/piw
 (see `agent-example/`). `start.sh` deep-merges runtime <- base <- type on every start (repo keys win,
 `auth.json` untouched). Logic: `images/base/pi-merge.sh`, test: `tests/pi-merge-test.sh`.
 
+## Per-agent overlay (`agents/<name>/`)
+An agent in `agents.yaml` may have `agents/<name>/`; everything in it is optional:
+- `pi/*.json` -> `/opt/piweb/pi.agent/` (deep-merged last: runtime <- base <- type <- agent)
+- `AGENTS.md` -> `/opt/piweb/AGENTS.agent.md` (appended after base, then type, instructions)
+- `Dockerfile` (must start with `FROM piweb/<type>:${PIWEB_TAG}`, and must COPY the above itself)
+
+If there is `pi/` or `AGENTS.md` but no Dockerfile, `scripts/build` generates a standard one.
+`scripts/build` builds `piweb/overlay-<name>:<tag>` for each such agent and `scripts/gen-compose`
+then uses that image instead of `piweb/<type>`. Example: `agents/example/`.
+`scripts/build` rejects a custom Dockerfile whose first `FROM` is not `piweb/<type>:${PIWEB_TAG}`.
+If `secrets/github-app.env` exists (non-secret `GH_APP_ID`, `GH_APP_INSTALLATION_ID`), gen-compose adds it as an
+`env_file` to every agent, alongside the mounted `secrets/github-app.pem`.
+Overlays are proposed by agents through PRs (see docs/design.md); changes only go live when the
+owner runs `scripts/deploy` on the VM.
+
 ## Runtime
 Runs as `node` (uid 1000). Needs `/data` (config volume) and `/workspace` (bind mount) writable by uid 1000.
 Set `AGENT_NAME` for the SSH key comment. Not verified with a real build unless noted in the commit/PR.

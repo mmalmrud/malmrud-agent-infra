@@ -34,6 +34,9 @@ An agent in `agents.yaml` may have `agents/<name>/`; everything in it is optiona
 If there is `pi/` or `AGENTS.md` but no Dockerfile, `scripts/build` generates a standard one.
 `scripts/build` builds `piweb/overlay-<name>:<tag>` for each such agent and `scripts/gen-compose`
 then uses that image instead of `piweb/<type>`. Example: `agents/example/`.
+`scripts/build` rejects a custom Dockerfile whose first `FROM` is not `piweb/<type>:${PIWEB_TAG}`.
+If `secrets/github-app.env` exists (non-secret `GH_APP_ID`, `GH_APP_INSTALLATION_ID`), gen-compose adds it as an
+`env_file` to every agent, alongside the mounted `secrets/github-app.pem`.
 Overlays are proposed by agents through PRs (see docs/design.md); changes only go live when the
 owner runs `scripts/deploy` on the VM.
 

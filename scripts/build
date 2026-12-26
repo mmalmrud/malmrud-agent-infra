@@ -30,7 +30,9 @@ if [[ -f "$AGENTS_YAML" ]]; then
     odir="agents/$name"
     [[ -d "$odir" ]] || continue
     dockerfile="$odir/Dockerfile"
-    if [[ ! -f "$dockerfile" ]]; then
+    if [[ -f "$dockerfile" ]]; then
+      check_overlay_from "$dockerfile" "$type"
+    else
       tmpdf="$(mktemp)"
       {
         echo "# syntax=docker/dockerfile:1"

@@ -28,7 +28,7 @@ fi
 
 # Pi model/provider config: runtime <- base (/opt/piweb/pi) <- type (/opt/piweb/pi.type),
 # repo keys win, runtime-only keys survive. auth.json is never touched.
-# shellcheck source=pi-merge.sh
+# shellcheck source=pi-merge.sh disable=SC1091
 source /usr/local/lib/piweb/pi-merge.sh
 merge_pi_config /opt/piweb/pi /opt/piweb/pi.type "$PI_CODING_AGENT_DIR"
 

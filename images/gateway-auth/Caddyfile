@@ -1,0 +1,33 @@
+# Every request, WebSocket upgrades included, needs the login. The {$...} values
+# are set by entrypoint.sh, which validates them.
+{
+	admin off
+	persist_config off
+	skip_install_trust
+	auto_https disable_redirects
+	# plain HTTP mode serves on 443 too, which Caddy only allows when 443 is the "http port"
+	http_port {$GATEWAY_HTTP_PORT}
+	https_port {$GATEWAY_HTTPS_PORT}
+	default_sni {$GATEWAY_DEFAULT_SNI}
+	servers {
+		protocols h1 h2
+	}
+}
+
+{$GATEWAY_SITES} {
+	{$GATEWAY_TLS_LINE}
+	basic_auth {
+		{$GATEWAY_AUTH_USER} {$GATEWAY_AUTH_HASH}
+	}
+	# Host and Origin pass through unchanged (pi-web's Origin guard compares them).
+	reverse_proxy {$GATEWAY_UPSTREAM} {
+		header_up -Authorization
+		flush_interval -1
+	}
+}
+
+# Healthcheck only, inside the container.
+http://127.0.0.1:2021 {
+	bind 127.0.0.1
+	respond "ok"
+}

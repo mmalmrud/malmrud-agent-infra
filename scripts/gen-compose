@@ -78,6 +78,45 @@ ${2:+      AGENT_NAME: \"$2\"
 EOC
 }
 
+# <login>
+# The login proxy: the only published port. It reaches pi-web as gateway:8504 on net-gateway.
+login_service() {
+  local names="${gw_hosts//\"/}"
+  cat <<EOL
+
+  gateway-auth:
+    build: ./images/gateway-auth
+    image: piweb/gateway-auth:\${PIWEB_TAG}
+    pull_policy: build
+    container_name: piweb-gateway-auth
+    init: true
+    restart: unless-stopped
+    user: "$AGENT_USER"
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    read_only: true
+    tmpfs: ["/config", "/tmp"]
+    environment:
+      GATEWAY_BIND: "\${PIWEB_GATEWAY_BIND:-$gw_bind}"
+      GATEWAY_TLS: "\${PIWEB_GATEWAY_TLS:-internal}"
+      GATEWAY_NAMES: "$names,\${PIWEB_GATEWAY_NAMES:-}"
+    env_file:
+      # Not required, so that other services still work before the first set-gateway-password;
+      # gateway-auth itself refuses to start without it.
+      - path: secrets/gateway-auth.env
+        required: false
+    ports:
+      - "\${PIWEB_GATEWAY_BIND:-$gw_bind}:443"
+    volumes:
+      - gateway-auth-data:/data
+    networks:
+      net-gateway:
+        ipv4_address: ${GATEWAY_NET_IP%.*}.4
+    depends_on: ["gateway"]
+EOL
+}
+# </login>
+
 tmp="$(mktemp)"
 trap 'rm -f "$tmp" "$tmp.gw"' EXIT
 
@@ -140,13 +179,11 @@ done <<< "$rows"
 # Committed so changes can be diffed.
 name: piweb
 services:
-  # Gateway: joins every agent network at .2; the only service that publishes a port.
+  # Gateway: joins every agent network at .2. No published port: gateway-auth is in front.
   gateway:
     image: piweb/base:\${PIWEB_TAG}
     container_name: piweb-gateway
 $(common "$gw_hosts")
-    ports:
-      - "\${PIWEB_GATEWAY_BIND:-$gw_bind}:$AGENT_PORT"
     volumes:
       - \${AGENTS_ROOT:-/srv/agents}/$GATEWAY_DATA_DIR/data:$CONTAINER_DATA
 HDR
@@ -154,6 +191,9 @@ HDR
   echo "      net-gateway:"
   echo "        ipv4_address: $GATEWAY_NET_IP"
   printf '%s' "$nets_block"
+  # <login>
+  login_service
+  # </login>
   printf '%s' "$svc_block"
   echo
   echo "networks:"
@@ -164,6 +204,9 @@ HDR
   echo "      config:"
   echo "        - subnet: $GATEWAY_NET_SUBNET"
   printf '%s' "$net_defs"
+  # <login>
+  printf '\nvolumes:\n  gateway-auth-data:\n'
+  # </login>
 } > "$tmp"
 
 mv "$tmp" "$out"

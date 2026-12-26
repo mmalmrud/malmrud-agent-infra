@@ -64,5 +64,6 @@ case "${1:-}" in
   start) shift; cmd_start "$@" ;;
   submit) shift; cmd_submit "$@" ;;
   status) cmd_status ;;
+  -h|--help) sed -n '2,5s/^# \{0,1\}//p' "$0" ;;
   *) die "usage: piweb-propose {start <topic>|submit \"<title>\" \"<body>\"|status}" ;;
 esac

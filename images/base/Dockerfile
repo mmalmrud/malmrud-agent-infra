@@ -19,6 +19,9 @@ RUN npm install -g --omit=dev --no-audit --no-fund \
 
 # ---- runtime stage ----
 FROM node:${NODE_VERSION}-bookworm-slim
+# Beyond pi-web's needs: fd-find for pi's file search (else pi downloads it), python3-venv so any agent can
+# make a venv, file/less/procps for inspection and process control, unzip/zip/patch for archives and diffs,
+# uv for fast Python installs.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       git bash ca-certificates curl jq ripgrep python3 openssh-client tini \

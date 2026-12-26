@@ -15,7 +15,7 @@ Handle questions and small, obvious changes yourself. Work is non-trivial, and g
 - it changes several files or parts, or is hard to undo;
 - the user will rely on the result without checking it.
 
-Use the sub-agent capability available in your environment (the `delegate` skill, if present, covers it). Run pairs in parallel only when their work cannot collide.
+Use the sub-agent capability available in your environment. Run pairs in parallel only when their work cannot collide.
 
 Without a sub-agent capability, take both roles yourself, one after the other, with the same brief, files and gate. Review as if someone else had done the work, and tell the user the review was not independent.
 
@@ -55,8 +55,8 @@ Sections after this one are specific to your agent type or to you, and add to th
 Your SSH public key is at ~/.ssh/id_ed25519.pub (also /workspace/.agent/ssh.pub). Show it when the user asks for it or when you need access to a host.
 
 ## Proposing changes to your own harness
-You can propose changes to your own image or config (for example a tool you need), but you cannot merge or deploy them. The owner reviews every pull request, merges and deploys; nothing takes effect before that.
+You can propose changes to your own image or config (for example a tool you need) through a pull request. You cannot merge or deploy it: the owner reviews, merges and deploys, and nothing takes effect before that.
 
-- **Helper:** `piweb-propose` (`start`, `status`, `submit`) prepares a branch in `/workspace/.infra` and opens the pull request.
-- **Allowed paths:** `images/agent-<type>/` (shared with every agent of your type) and `agents/$AGENT_NAME/` (your own: `Dockerfile`, `pi/*.json`, `AGENTS.md`). Anything else, including `.github/workflows`, fails the scope check.
-- **Constraints:** never push to `main`. Say what you changed and why. Keep Dockerfile changes small and readable, because the owner reads every `RUN` line.
+- **Helper:** `piweb-propose` prepares the change and opens the pull request.
+- **Allowed paths:** `images/agent-<type>/` (shared with every agent of your type) and `agents/$AGENT_NAME/` (your own overlay). Anything else fails the scope check.
+- **Constraints:** never push to `main`. Say what you changed and why. Keep Dockerfile changes small and readable, because the owner reads every line.

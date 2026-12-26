@@ -24,5 +24,4 @@ The roles, brief, task folder, pair loop and quality gate are in your global ins
 - Sub-sessions share your working directory and cannot spawn their own.
 - Spawning needs a working directory inside a registered pi-web project (`/workspace` is registered at first start).
 - Restarting the session daemon kills running sub-sessions; continue from the task folder.
-- Let a sub-session inherit your model and thinking level unless the user asks otherwise.
-- If these tools are missing, use the fallback in your global instructions.
+- Sub-sessions should run on your model and thinking level unless the user asks otherwise.

@@ -68,4 +68,4 @@ No manual project registration step is needed: `start.sh` writes `projects.json`
 - With `init: true`, tini is not PID 1 and warned that it could not reap zombies. The entrypoint is now `tini -s`.
 
 ## Cleanup
-`docker rm -f test-base test-gw; docker network rm test-net; rm -rf $S`
+`docker rm -f test-base test-gw; docker network rm test-net; docker rmi test-skills; rm -rf $S`

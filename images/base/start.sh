@@ -26,6 +26,12 @@ if [ -f /opt/piweb/AGENTS.type.md ]; then
   { echo; cat /opt/piweb/AGENTS.type.md; } >> "$PI_CODING_AGENT_DIR/AGENTS.md"
 fi
 
+# Pi model/provider config: runtime <- base (/opt/piweb/pi) <- type (/opt/piweb/pi.type),
+# repo keys win, runtime-only keys survive. auth.json is never touched.
+# shellcheck source=pi-merge.sh disable=SC1091
+source /usr/local/lib/piweb/pi-merge.sh
+merge_pi_config /opt/piweb/pi /opt/piweb/pi.type "$PI_CODING_AGENT_DIR"
+
 STOPPING=0
 SESSIOND_PID=""
 SERVER_PID=""

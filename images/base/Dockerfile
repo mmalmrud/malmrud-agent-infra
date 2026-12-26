@@ -25,6 +25,13 @@ COPY --from=build /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN node -e 'const fs=require("fs"),path=require("path");const root="/usr/local/lib/node_modules";for(const pkg of ["@earendil-works/pi-coding-agent","@jmfederico/pi-web"]){const j=JSON.parse(fs.readFileSync(path.join(root,pkg,"package.json")));const bin=typeof j.bin==="string"?{[j.name.split("/").pop()]:j.bin}:(j.bin||{});for(const [n,t] of Object.entries(bin)){const tgt=path.join(root,pkg,t);fs.chmodSync(tgt,0o755);fs.symlinkSync(tgt,path.join("/usr/local/bin",n))}}'
 
 COPY AGENTS.md /opt/piweb/AGENTS.md
+# Fleet-wide pi model/provider config: named build context `piconfig` (= config/pi).
+# Build with: docker build --build-context piconfig=config/pi ... (scripts/build does this).
+# If the context is missing, this COPY fails (piconfig is not an image) or the check below does.
+COPY --from=piconfig . /opt/piweb/pi/
+RUN ls /opt/piweb/pi/*.json >/dev/null 2>&1 \
+ || { echo "ERROR: build context 'piconfig' missing or has no *.json; use scripts/build or --build-context piconfig=config/pi" >&2; exit 1; }
+COPY pi-merge.sh /usr/local/lib/piweb/pi-merge.sh
 COPY start.sh /usr/local/bin/start.sh
 RUN chmod 0755 /usr/local/bin/start.sh \
  && mkdir -p /data /workspace && chown node:node /data /workspace

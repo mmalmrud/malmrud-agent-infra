@@ -134,7 +134,7 @@ The gateway publishes only on `gateway.bind` in `agents.yaml` (default `127.0.0.
 
 ### 8. Register machines in the gateway
 
-**[unverified]** The UI wording, the store path and the auto-reconnect come from upstream pi-web's docs and source (see `.claude/team-brief.md`, facts 3 and 9), not from a run of this fleet.
+**[unverified]** The UI wording, the store path and the auto-reconnect come from upstream pi-web's docs and source (see https://pi-web.dev/machines), not from a run of this fleet.
 
 In the gateway UI: Actions, Add Machine. For each agent enter `http://piweb-<name>:8504` and a display name; leave the token empty. The registry is stored in `/srv/agents/_gateway/data/pi-web/machines.json` and survives restarts; the gateway reconnects on its own when an agent restarts.
 

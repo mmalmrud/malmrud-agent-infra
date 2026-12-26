@@ -8,7 +8,8 @@ have_docker || die "docker is required"
 cd "$ROOT"
 pin_tag force
 info "building piweb/base:$PIWEB_TAG"
-docker build -t "piweb/base:$PIWEB_TAG" --build-arg "PIWEB_TAG=$PIWEB_TAG" images/base
+docker build -t "piweb/base:$PIWEB_TAG" --build-arg "PIWEB_TAG=$PIWEB_TAG" \
+  --build-context "piconfig=config/pi" images/base
 
 shopt -s nullglob
 for dir in images/agent-*/; do

@@ -4,8 +4,8 @@
 1. `images/base` -> `piweb/base:<tag>` (also used as-is by the gateway)
 2. `images/agent-<type>` -> `piweb/<type>:<tag>` (FROM `piweb/base:${PIWEB_TAG}`)
 
-Build context for each image is its own directory:
-`docker build -t piweb/base:2026-12-26 images/base`
+Build context for each image is its own directory; base also needs the named context `piconfig`:
+`docker build -t piweb/base:2026-12-26 --build-context piconfig=config/pi images/base`
 `docker build --build-arg PIWEB_TAG=2026-12-26 -t piweb/example:2026-12-26 images/agent-example`
 
 ## Build ARGs (base)
@@ -18,6 +18,12 @@ Roll the gateway and all agents from the same pin; mixed pi-web versions are uns
 ## Adding a type
 Copy `agent-example/`, install the toolchain as root (then `USER node`), and edit `AGENTS.type.md`.
 `start.sh` appends it to the shared global AGENTS.md on every start.
+
+## Pi model/provider config
+Edit `config/pi/` (see its README) to change models fleet-wide; base bakes it into `/opt/piweb/pi/`.
+A type overrides by shipping `images/agent-<type>/pi/*.json` COPYed to `/opt/piweb/pi.type/`
+(see `agent-example/`). `start.sh` deep-merges runtime <- base <- type on every start (repo keys win,
+`auth.json` untouched). Logic: `images/base/pi-merge.sh`, test: `tests/pi-merge-test.sh`.
 
 ## Runtime
 Runs as `node` (uid 1000). Needs `/data` (config volume) and `/workspace` (bind mount) writable by uid 1000.

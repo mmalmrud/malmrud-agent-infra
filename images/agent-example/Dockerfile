@@ -12,3 +12,7 @@ USER node
 
 # Type-specific instructions: start.sh appends this to the global AGENTS.md on every start.
 COPY AGENTS.type.md /opt/piweb/AGENTS.type.md
+
+# Optional pi config override, deep-merged over the fleet default (config/pi) at start.
+# Only the keys you set are overridden. No secrets here.
+COPY pi/ /opt/piweb/pi.type/

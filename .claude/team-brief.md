@@ -64,3 +64,17 @@ Sources: repo https://github.com/jmfederico/pi-web (cloned at HEAD, 2026-12-26),
 | impl-propose / rev-propose | `.github/**`, `scripts/check-pr-scope`, `tests/check-pr-scope-test.sh`, `images/base/bin/**` (gh token and credential helpers), `images/base/AGENTS.md` (only a new "Proposing changes" section), `docs/github-setup.md` |
 | net pair (unchanged) | `scripts/grant-lan|revoke-lan|firewall-apply`, `systemd/**` |
 Shared file `images/base/Dockerfile`: each pair edits only its own marked block, `# <overlay>` ... `# </overlay>` and `# <propose>` ... `# </propose>`. Add the block if it doesn't exist yet, and don't edit outside it.
+
+## Phase v1: base image, plus the coder and 3d agents (supersedes earlier ownership tables)
+Task: `.claude/next-task.md`. Docker works for user mikael, with no sudo needed.
+| Pair | Owns |
+|---|---|
+| research-v1 (solo) | writes only `docs/research-v1.md` |
+| impl-base / rev-base | `images/base/**` (Dockerfile, start.sh, pi-merge.sh, bin/, AGENTS.md), `images/README.md`, `config/pi/**` |
+| impl-coder / rev-coder | `images/agent-coder/**`, an `agents.yaml` entry `coder` added only through `scripts/new-agent` |
+| impl-3d / rev-3d | `images/agent-3d/**`, an `agents.yaml` entry `cad` added only through `scripts/new-agent` |
+| lead | `docs/**` (except research-v1.md), `scripts/**`, `.claude/**`, merges |
+- **Docker builds are serialized machine-wide** (4 CPUs, 7 GB RAM). Always wrap them: `flock /tmp/piweb-docker.lock docker build ...` (or `flock /tmp/piweb-docker.lock scripts/build`).
+- **Don't change scripts.** If one is broken, report it to the lead.
+- **Live test: health checks only, no model calls.** Check that the image builds, the container starts and turns healthy, `/api/pi-web/runtime` answers from the gateway container, and the toolchain commands work inside the container.
+- **Clean up containers, networks and images you create for tests** (prefix their names `test-`). Leave base and type images tagged.

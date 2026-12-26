@@ -42,3 +42,8 @@ up a new image).
 ## No secrets here
 These files are committed. API keys go in `secrets/<name>.env` (for example
 `ANTHROPIC_API_KEY`) and are referenced by env var name only.
+
+## Failure behaviour
+A runtime file that is not a JSON object is moved to `<file>.json.bak` and rebuilt from the repo
+files. A broken file in the repo (base or type) makes the merge fail and the container refuse to
+start, on purpose: fix the repo file.

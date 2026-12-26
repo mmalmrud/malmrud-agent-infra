@@ -7,7 +7,9 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$here/images/base/pi-merge.sh"
 t="$(mktemp -d)"; trap 'rm -rf "$t"' EXIT
 fail=0
-eq() { [ "$(jq -cS . "$2")" = "$(jq -cS . <<<"$3")" ] && echo "ok   $1" || { echo "FAIL $1: $(cat "$2")"; fail=1; }; }
+eq() {
+  if [ "$(jq -cS . "$2")" = "$(jq -cS . <<<"$3")" ]; then echo "ok   $1"; else echo "FAIL $1: $(cat "$2")"; fail=1; fi
+}
 base="$t/base"; typ="$t/type"; mkdir -p "$base" "$typ"
 cp "$here/config/pi/settings.json" "$base/"
 cp "$here/images/agent-example/pi/settings.json" "$typ/"
@@ -18,19 +20,22 @@ eq "no runtime file" "$d/settings.json" "$(cat "$base/settings.json")"
 d="$t/b"; mkdir "$d"; echo '{"defaultModel":"x","theme":"dark"}' > "$d/settings.json"
 merge_pi_config "$base" "$t/none" "$d"
 eq "runtime keys kept, repo wins" "$d/settings.json" \
-  '{"$schema":"https://pi.dev/schemas/settings.schema.json","defaultProvider":"anthropic","defaultModel":"claude-sonnet-5-5","defaultThinkingLevel":"medium","theme":"dark"}'
+  "$(jq -c '.theme="dark"' <<<'{"$schema":"https://pi.dev/schemas/settings.schema.json","defaultProvider":"anthropic","defaultModel":"claude-sonnet-5-5","defaultThinkingLevel":"medium"}')"
 
 d="$t/c"; mkdir "$d"; echo '{"theme":"dark"}' > "$d/settings.json"; echo '{"k":1}' > "$d/auth.json"
 echo '{"k":2}' > "$base/auth.json"
 merge_pi_config "$base" "$typ" "$d"
 eq "type override wins" "$d/settings.json" \
-  '{"$schema":"https://pi.dev/schemas/settings.schema.json","defaultProvider":"anthropic","defaultModel":"claude-opus-5-5","defaultThinkingLevel":"medium","theme":"dark"}'
+  "$(jq -c '.theme="dark"' <<<'{"$schema":"https://pi.dev/schemas/settings.schema.json","defaultProvider":"anthropic","defaultModel":"claude-opus-5-5","defaultThinkingLevel":"medium"}')"
 eq "auth.json untouched" "$d/auth.json" '{"k":1}'
 rm "$base/auth.json"
 
 d="$t/d"; mkdir "$d"; echo '{broken' > "$d/settings.json"
 merge_pi_config "$base" "$t/none" "$d" 2>/dev/null
 eq "invalid runtime replaced" "$d/settings.json" "$(cat "$base/settings.json")"
-[ "$(cat "$d/settings.json.bak")" = '{broken' ] && echo "ok   backup made" || { echo "FAIL backup"; fail=1; }
+if [ "$(cat "$d/settings.json.bak")" = '{broken' ]; then echo "ok   backup made"; else echo "FAIL backup"; fail=1; fi
+d="$t/e"; mkdir "$d"; echo '[]' > "$d/settings.json"
+merge_pi_config "$base" "$t/none" "$d" 2>/dev/null
+eq "non-object runtime replaced" "$d/settings.json" "$(cat "$base/settings.json")"
 merge_pi_config "$base" "$t/none" "$d"; eq "idempotent" "$d/settings.json" "$(cat "$base/settings.json")"
 exit "$fail"

@@ -1,0 +1,34 @@
+#!/opt/cad/bin/python3
+"""Create a new CAD project folder: parametric script, README, out/ and renders/."""
+
+import argparse
+import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, "/usr/local/lib/cad3d")
+from cadlib import CadError, run_cli  # noqa: E402
+
+TEMPLATE = Path("/usr/local/lib/cad3d/template")
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="cad-new", description=__doc__)
+    ap.add_argument("name", help="project name: letters, digits, - and _ (becomes folder and script name)")
+    args = ap.parse_args()
+    name = args.name
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", name):
+        raise CadError(f"invalid name '{name}': use letters, digits, - and _ only (no paths or spaces)")
+    project = Path(name)
+    if project.exists():
+        raise CadError(f"{project} already exists")
+    for sub in ("out", "renders"):
+        (project / sub).mkdir(parents=True)
+    for source, target in (("part.py", f"{name}.py"), ("README.md", "README.md")):
+        (project / target).write_text((TEMPLATE / source).read_text().replace("@NAME@", name))
+    print(f"created {project}/ ({name}.py, README.md, out/, renders/)")
+    print(f"next: cd {name} && cad-export {name}.py")
+    return 0
+
+
+run_cli("cad-new", main)

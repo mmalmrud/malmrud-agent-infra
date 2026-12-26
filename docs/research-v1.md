@@ -8,8 +8,8 @@ sub-agent tools are confirmed from source and docs only, not run end to end.
 ## Summary
 
 Contradictions and traps for the plan:
-1. **pi itself has no sub-agents** (`pi:README.md:19`), but **pi-web does**: its session daemon gives agents
-   `spawn_subsession` and related tools, on by default. No extension is needed.
+1. **pi itself has no sub-agents** (`pi:README.md:19`). Community plugins add them, and **pi-web has its own**
+   (`spawn_subsession` and related tools, on by default).
 2. **build123d 0.15.0 needs Python >= 3.12**; bookworm has 3.11. Pin `build123d==0.14.0`.
 3. **build123d and CadQuery can't share one environment** (0.14.0 needs OCP 8.0, CadQuery 2.8.0 needs OCP < 8).
    Ship build123d only, or put CadQuery in a second venv (not tested, roughly +0.7 GB).
@@ -18,7 +18,7 @@ Contradictions and traps for the plan:
    does differently, or children will try to orchestrate.
 6. The `yq` in bookworm (3.1.0, Python) is not the mikefarah `yq` v4 that `.claude/team-brief.md` assumes for host scripts.
 
-Recommendations: use pi-web tracked subsessions; put the workflow in `images/base/AGENTS.md`; 3d image =
+Recommendations: if a plugin is installed, `pi-subagents` (pi-web's subsessions are the zero-install alternative); put the workflow in `images/base/AGENTS.md`; 3d image =
 build123d 0.14.0 + f3d (pip, OSMesa) + trimesh + apt OpenSCAD with xvfb; no slicer in v1.
 
 ## A. Sub-agents in pi
@@ -27,22 +27,71 @@ build123d 0.14.0 + f3d (pip, OSMesa) + trimesh + apt OpenSCAD with xvfb; no slic
 
 | Option | What it is | Parent/child messaging | Visible in pi-web | Install |
 |---|---|---|---|---|
-| **pi-web tracked subsessions** (recommended) | `spawn_subsession` etc., built into sessiond | yes, `send_session_message` | yes, nested under the parent | none |
+| pi-web tracked subsessions | `spawn_subsession` etc., built into sessiond | yes, `send_session_message` | yes, nested under the parent | none |
 | pi-web `spawn_session` | independent session, results not returned | messaging only | yes | none |
 | Official `subagent` example extension | `subagent` tool; runs `pi --mode json -p --no-session` child processes; single, parallel (max 8, 4 at once), chain | no; only final output (`{previous}` in chains) | only as a tool card | copy two files |
 | `pi -p` from bash | print mode, final text on stdout | files only | no | none |
 | SDK `createAgentSession()` | write your own tool or program | whatever you code | no | custom code |
 | RPC mode (`pi --mode rpc`) | JSONL protocol for programs | yes, by the driver program | no | custom code |
-| Third-party pi packages | `pi install npm:...` | varies | varies | UNVERIFIED, not reviewed |
+| Community plugins (see below) | `subagent` / `Agent` tools | parent and child | tool cards, widgets (UNVERIFIED) | npm package |
 
 Sources: `web:docs/config.md:616-638`, `web:dist/server/sessions/spawnSubsessionTool.js`, `sendSessionMessageTool.js`;
 `pi:examples/extensions/subagent/{README.md,index.ts,agents.ts}`; `pi:docs/cli.md:27-50`, `cli-integration.md:20-32`,
 `sdk.md`; `pi:docs/packages.md`.
 
-### Recommendation: pi-web tracked subsessions
+### Sub-agent plugins
 
-Why: no install, no model or provider assumed, two-way messaging, the user can open each child in the UI, and children
-run inside sessiond (no extra Node process each, which matters with `mem_limit: 4g`).
+pi's repo has only the example extension above; an npm search (2026-12-26) found no official `@earendil-works`
+sub-agent package. There are many community ones. The two most downloaded (npm, last month):
+
+| | `pi-subagents` 0.91.0 (nicobailon) | `@tintinweb/pi-subagents` 0.27.0 |
+|---|---|---|
+| Downloads/month | about 820,000 | about 190,000 |
+| Needs pi | 1.2.0 or newer | 1.1.0 or newer |
+| Licence, runtime deps | MIT; 5 | MIT (LICENSE shipped); 3 |
+| Model-facing tools | `subagent`, `subagent_agents`, `_status`, `_steer`, `_resume`, `_stop`, `_wait`, `_reply`, `_workflow`; children get `contact_supervisor` | `Agent`, `get_subagent_result`, `steer_subagent`, `SubagentWorkflow` |
+| Built-in roles | `worker`, `reviewer`, `scout`, `oracle`, others | `general-purpose`, `Explore`, `Plan` |
+| Messaging | child asks parent, parent replies or steers | parent steers child only |
+| Role files | `<agent-dir>/agents/*.md`, `.pi/agents/` | same, also `.agents/agents/` |
+| Config | `<agent-dir>/extensions/subagent/config.json`; `subagents` key in `settings.json` | `<agent-dir>/subagents.json` |
+| Model per child | per launch, `subagents.agentOverrides.<name>.model`, frontmatter, `subagents.defaultModel`; else parent's | per launch or frontmatter; else parent's |
+
+Sources: each package's `README.md`, `package.json`, and for `pi-subagents` `docs/{models,agents,configuration}.md`.
+Neither was run or code-audited. Both claim what is in the table; treat behaviour as UNVERIFIED, including how their
+children and widgets appear in pi-web.
+
+### Recommendation: what the image could install
+
+**`pi-subagents`, pinned**, because it is the most used, ships implementer and reviewer roles (`worker`, `reviewer`),
+inherits the parent's model by default (no provider assumed), lets a child ask the parent questions, and also works in a
+bare `pi` terminal, not only in pi-web. Pin it: 0.91 replaced its tool set.
+
+Install (UNVERIFIED end to end). `pi install npm:pi-subagents` writes into the agent dir, which is our data volume, so
+it can't be baked into the image that way. Instead:
+
+```dockerfile
+RUN npm install -g --omit=dev --legacy-peer-deps --no-audit --no-fund pi-subagents@0.91.0
+```
+```json
+// config/pi/settings.json (local-path package source, pi:docs/packages.md)
+{ "packages": ["/usr/local/lib/node_modules/pi-subagents"] }
+```
+
+- `--legacy-peer-deps` avoids a second copy of pi; that the extension and its background runner then resolve the host's
+  pi packages is what to test first (`/subagents-doctor`).
+- `pi-merge.sh` replaces arrays whole, so packages a user adds with `pi install` are dropped from the list at the next
+  container start.
+- Children don't get the global `AGENTS.md` by default (`inheritGlobalContext: false`), which avoids trap 5. Project
+  `AGENTS.md` is inherited by the built-in roles.
+- Implementer and reviewer can't message each other; they exchange files and the orchestrator relays (or resumes a child).
+- With the plugin installed, set `PI_WEB_SPAWN_SESSIONS=false` so the model doesn't see two delegation toolsets.
+
+**Zero-install alternative: pi-web tracked subsessions.** Built in, on by default, children are real sessions in the UI,
+and implementer and reviewer can message each other directly. It works only in pi-web, and children load the global
+`AGENTS.md`. Choose it if UI visibility matters more than a plugin. Details follow.
+
+Why it is attractive: no third-party code, no model or provider assumed, and children run inside sessiond (no extra
+Node process each, which matters with `mem_limit: 4g`).
 
 Tools the orchestrator sees (ordinary tool calls, added by pi-web as custom tools):
 
@@ -74,7 +123,7 @@ Config: defaults are already on. To pin them, `ENV PI_WEB_SPAWN_SESSIONS=true PI
 Model per sub-agent: omit `model` to inherit the parent's model and thinking level; pass `model` to override. The base
 instructions should say "inherit unless the user asks", which keeps them model-neutral.
 
-### Flow for the pair
+### Flow for the pair with tracked subsessions
 
 1. Orchestrator writes `/workspace/.agent/tasks/<task>/brief.md` (goal, paths, acceptance criteria).
 2. `spawn_subsession`: "You are the implementer. Read brief.md. When done, write report.md and stop."

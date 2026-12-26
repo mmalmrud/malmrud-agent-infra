@@ -49,7 +49,7 @@ check "other agent's overlay fails"  1 "$cs" main agent/example/other-agent
 check "unknown agent fails"          1 "$cs" main agent/ghost/t
 check "missing topic fails"          1 "$cs" main agent/example
 check "type without agent- prefix"   0 "$cs" main agent/bob/t
-check "non-agent branch passes"      0 "$cs" main feature/x
+check "non-agent branch fails"        1 "$cs" main feature/x
 check "rename out of scope fails"    1 "$cs" main agent/example/rename
 check "head-ref arg"                 0 "$cs" main agent/example/zzz "$(git rev-parse agent/example/ok)"
 

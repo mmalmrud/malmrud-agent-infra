@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Usage: check-pr-scope <base> <head-branch> [head-ref]
 # Agent branches (agent/<name>/<topic>) may only change images/agent-<type>/** and
-# agents/<name>/** where <name> is listed in agents.yaml on <base>. Other branches pass.
+# agents/<name>/** where <name> is listed in agents.yaml on <base>. Other branches fail (the owner merges those via ruleset bypass).
 # head-ref (default: head-branch) is the git ref to diff; head-branch is used for the name only.
 set -euo pipefail
 
@@ -10,8 +10,10 @@ branch="${2:?usage: check-pr-scope <base> <head-branch> [head-ref]}"
 ref="${3:-$branch}"
 
 if [[ "$branch" != agent/* ]]; then
-  echo "not an agent branch ($branch): scope check skipped"
-  exit 0
+  # The App key can push any branch name, so a non-agent branch must not pass.
+  # The owner's own PRs merge with the ruleset bypass.
+  echo "branch '$branch' is not agent/<name>/<topic>; only the owner may merge it (bypass)" >&2
+  exit 1
 fi
 
 if [[ ! "$branch" =~ ^agent/([a-z0-9][a-z0-9-]*)/[A-Za-z0-9._/-]+$ ]]; then

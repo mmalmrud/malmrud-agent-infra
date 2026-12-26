@@ -83,6 +83,8 @@ gh api repos/mmalmrud/malmrud-agent-infra/rulesets/<id> --jq '.bypass_actors'
 ```
 The bypass list must contain only the Admin role, never an App. Note: as the only admin, you cannot approve your own PR without bypass, but PRs are opened by the App, so your approval counts.
 
+`pr-scope` fails any PR whose branch is not `agent/<name>/<topic>` (the App can push any branch name), so your own PRs need the ruleset bypass to merge.
+
 Optional hardening: also add a CODEOWNERS entry for `.github/` and `scripts/` owned by you.
 
 ## 6. Read-only deploy key for the VM

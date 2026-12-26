@@ -26,7 +26,8 @@ main() {
   [[ -n "${GH_APP_ID:-}" ]] || { echo "piweb-gh-token: GH_APP_ID is not set (see secrets/github-app.env)" >&2; exit 1; }
   [[ -n "${GH_APP_INSTALLATION_ID:-}" ]] || { echo "piweb-gh-token: GH_APP_INSTALLATION_ID is not set (see secrets/github-app.env)" >&2; exit 1; }
 
-  local cache="${PIWEB_TOKEN_CACHE:-${XDG_RUNTIME_DIR:-/tmp}/piweb-gh-token-$(id -u)}"
+  local cache="${PIWEB_TOKEN_CACHE:-${XDG_RUNTIME_DIR:-${HOME:-/tmp}/.cache}/piweb-gh-token-$(id -u)}"
+  mkdir -p "$(dirname "$cache")" 2>/dev/null || true
   if [[ -r "$cache" ]]; then
     local ctoken cexp
     { read -r cexp; read -r ctoken; } < "$cache" || true

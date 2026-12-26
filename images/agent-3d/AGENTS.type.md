@@ -42,13 +42,11 @@ Explain every warning from a check: fix it, or say why it is acceptable.
 - After a parameter change, repeat export, render and check. Old files are not evidence.
 
 ### Deliverables
-One folder per project:
-
-    /workspace/<name>/
-      <name>.py or <name>.scad   source (required)
-      README.md                  spec, assumptions, parameters, print orientation and settings
-      out/                       STEP, STL, 3MF per part, and the check reports (no STEP from OpenSCAD)
-      renders/                   PNG previews per part
+One folder per project, `/workspace/<name>/`, holding:
+- `<name>.py` or `<name>.scad`: the source (required);
+- `README.md`: spec, assumptions, parameters, print orientation and settings;
+- `out/`: STEP, STL and 3MF per part, and the check reports (no STEP from OpenSCAD);
+- `renders/`: PNG previews per part.
 
 Report the file paths, part sizes, check results, remaining warnings, and what only a test print can confirm.
 

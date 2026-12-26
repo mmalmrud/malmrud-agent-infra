@@ -11,9 +11,8 @@ Write the agreed requirements here before modelling.
 Printer bed: 256 x 256 x 256. Material: PLA/PETG. Nozzle: 0.4.
 
 ## Build
-    cad-export @NAME@.py
-    cad-render out/@NAME@.stl renders/@NAME@.png
-    cad-check out/@NAME@.stl --expect 60x40x20
+Run the export, render and check commands listed under Tools in the type instructions, passing the specified
+dimensions to the check.
 
 ## Print notes
 Orientation, supports, material and anything the user must know.

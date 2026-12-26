@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+PIWEB_DIR=/usr/local/lib/node_modules/@jmfederico/pi-web
+SOCK="${PI_WEB_SESSIOND_SOCKET:-$PI_WEB_DATA_DIR/sessiond.sock}"
+
+mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$PI_WEB_DATA_DIR" "$PI_CODING_AGENT_DIR" \
+         "$HOME/.ssh" /workspace/.agent
+chmod 700 "$HOME/.ssh"
+
+# SSH identity: generated once, persisted with the data volume.
+if [ ! -f "$HOME/.ssh/id_ed25519" ]; then
+  ssh-keygen -q -t ed25519 -N "" -C "agent-${AGENT_NAME:-unknown}" -f "$HOME/.ssh/id_ed25519"
+fi
+if [ ! -f "$HOME/.ssh/id_ed25519.pub" ]; then
+  ssh-keygen -y -f "$HOME/.ssh/id_ed25519" > "$HOME/.ssh/id_ed25519.pub"
+fi
+cp "$HOME/.ssh/id_ed25519.pub" /workspace/.agent/ssh.pub
+
+# Global instructions: copied on EVERY start (not only first boot) so that
+# updating the image propagates new shared instructions to existing agents.
+# A type-specific file (/opt/piweb/AGENTS.type.md), if the type image ships one,
+# is appended after the shared base.
+cp /opt/piweb/AGENTS.md "$PI_CODING_AGENT_DIR/AGENTS.md"
+if [ -f /opt/piweb/AGENTS.type.md ]; then
+  { echo; cat /opt/piweb/AGENTS.type.md; } >> "$PI_CODING_AGENT_DIR/AGENTS.md"
+fi
+
+STOPPING=0
+SESSIOND_PID=""
+SERVER_PID=""
+term() {
+  STOPPING=1
+  # shellcheck disable=SC2086
+  kill -TERM $SESSIOND_PID $SERVER_PID 2>/dev/null || true
+}
+trap term TERM INT
+
+rm -f "$SOCK"
+node "$PIWEB_DIR/dist/server/sessiond.js" &
+SESSIOND_PID=$!
+
+for _ in $(seq 1 60); do
+  [ "$STOPPING" -eq 1 ] && { wait || true; exit 0; }
+  [ -S "$SOCK" ] && break
+  kill -0 "$SESSIOND_PID" 2>/dev/null || { echo "sessiond exited during startup" >&2; exit 1; }
+  sleep 0.5
+done
+[ "$STOPPING" -eq 1 ] && { wait || true; exit 0; }
+[ -S "$SOCK" ] || { echo "sessiond socket $SOCK did not appear" >&2; kill "$SESSIOND_PID" 2>/dev/null || true; exit 1; }
+
+node "$PIWEB_DIR/dist/server/index.js" &
+SERVER_PID=$!
+
+# Exit non-zero as soon as either process dies (zero on a requested stop).
+wait -n || true
+if [ "$STOPPING" -eq 1 ]; then
+  wait || true
+  exit 0
+fi
+echo "a pi-web process exited; shutting down" >&2
+term
+wait || true
+exit 1

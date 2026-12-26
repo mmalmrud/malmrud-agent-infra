@@ -125,7 +125,7 @@ Branches are `agent/<name>/<topic>`. The `pr-scope` workflow, which runs `script
 - `pi/*.json`, a config layer baked into `/opt/piweb/pi.agent/`;
 - `AGENTS.md`, instructions appended after the type's.
 
-If the overlay exists, `scripts/build` builds `piweb/agent-<name>`, and gen-compose uses that image for the agent. The config merge order becomes runtime ← base ← type ← agent.
+If the overlay exists, `scripts/build` builds `piweb/overlay-<name>` (not `agent-<name>`, which would clash with type image names), and gen-compose uses that image for the agent. The config merge order becomes runtime ← base ← type ← agent.
 
 **Deploy is manual and on the VM only.**
 - `scripts/deploy` runs `git pull --ff-only`, then build, gen-compose, `docker compose up -d`, then firewall-apply.

@@ -78,3 +78,6 @@ Task: `.claude/next-task.md`. Docker works for user mikael, with no sudo needed.
 - **Don't change scripts.** If one is broken, report it to the lead.
 - **Live test: health checks only, no model calls.** Check that the image builds, the container starts and turns healthy, `/api/pi-web/runtime` answers from the gateway container, and the toolchain commands work inside the container.
 - **Clean up containers, networks and images you create for tests** (prefix their names `test-`). Leave base and type images tagged.
+- **Skills layering contract (v1).** Images ship skills as `<name>/SKILL.md` under `/opt/piweb/skills/` (base), `/opt/piweb/skills.type/` (type) and `/opt/piweb/skills.agent/` (overlay). On every start, start.sh syncs them into `$PI_CODING_AGENT_DIR/skills/` in the order base, then type, then agent, so later layers override same-name skills. Runtime-created skills that aren't in any layer are kept.
+- **Base phase 2 adds** uv, python3-venv, fd, file, less, procps, zip/unzip and patch. agent-coder drops its duplicates in a follow-up.
+- **Sub-agents.** pi-web has built-in sub-sessions (research-v1 §A). AGENTS.md stays mechanism-agnostic (user directive), and skills may be concrete.

@@ -64,5 +64,6 @@ WORKDIR /workspace
 EXPOSE 8504
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
   CMD curl -fsS http://127.0.0.1:8504/api/pi-web/runtime || exit 1
-ENTRYPOINT ["/usr/bin/tini", "--"]
+# -s: compose `init: true` makes docker-init PID 1, so tini registers as a child subreaper.
+ENTRYPOINT ["/usr/bin/tini", "-s", "--"]
 CMD ["/usr/local/bin/start.sh"]

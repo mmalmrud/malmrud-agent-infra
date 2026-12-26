@@ -99,3 +99,41 @@ Decisions from the Q&A:
 - Agent types override it by shipping `images/agent-<type>/pi/*.json`, baked into `/opt/piweb/pi.type/`.
 - At every container start, start.sh deep-merges base, then type, then the existing runtime file in `$PI_CODING_AGENT_DIR` with jq. Keys defined in the repo always win, and other runtime state is kept. A rebuild plus a recreate rolls out a change.
 - Secrets never go in these files. API keys stay in `secrets/<name>.env`, referenced by env var name.
+
+## Agent-proposed changes (PR workflow)
+Agents can propose changes to their own harness. They can never merge or deploy one.
+
+**Identity: GitHub App `malmrud-agents`.**
+- Installed on `mmalmrud/malmrud-agent-infra` only.
+- Permissions: Contents RW, Pull requests RW, Metadata R. It has **no Workflows permission**, so it can't change `.github/workflows/**`, and no Administration permission.
+- The App private key is in `secrets/github-app.pem`, mounted read-only into agents at `/run/secrets/github-app.pem`.
+- `piweb-gh-token` mints a 1-hour installation token, and git and `gh` use it through a credential helper.
+
+**Ruleset on `main`:**
+- PR required, with 1 approval from the owner.
+- The `pr-scope` status check is required. The owner can bypass it.
+- No force push or deletion, and the App is not on the bypass list.
+
+**Scope per agent `<name>` of type `<type>`.** Allowed paths:
+- `images/agent-<type>/**`, the type's image and config, shared with every agent of that type;
+- `agents/<name>/**`, the per-agent overlay.
+
+Branches are `agent/<name>/<topic>`. The `pr-scope` workflow, which runs `scripts/check-pr-scope`, fails a PR that touches anything else or uses a different branch name. The owner can still merge one deliberately.
+
+**Per-agent overlay `agents/<name>/`.** Everything in it is optional:
+- `Dockerfile`, which must start with `FROM piweb/<type>:${PIWEB_TAG}`;
+- `pi/*.json`, a config layer baked into `/opt/piweb/pi.agent/`;
+- `AGENTS.md`, instructions appended after the type's.
+
+If the overlay exists, `scripts/build` builds `piweb/agent-<name>`, and gen-compose uses that image for the agent. The config merge order becomes runtime ← base ← type ← agent.
+
+**Deploy is manual and on the VM only.**
+- `scripts/deploy` runs `git pull --ff-only`, then build, gen-compose, `docker compose up -d`, then firewall-apply.
+- The VM pulls with a read-only deploy key.
+- No CI deploys anything.
+
+**What an agent knows.**
+- `AGENT_NAME` and `AGENT_TYPE` are set in its env.
+- The base AGENTS.md has a short section on the proposal workflow: clone into `/workspace/.infra`, branch, edit only the allowed paths, push, `gh pr create`.
+
+**Residual risk.** Every agent holds the same App key. A compromised agent can push branches and open or close PRs on this repo, which is contained: nothing merges without the owner, and nothing deploys without the owner running deploy. Review must still read diffs, especially Dockerfile RUN lines.

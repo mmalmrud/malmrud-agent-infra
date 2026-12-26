@@ -56,3 +56,11 @@ Sources: repo https://github.com/jmfederico/pi-web (cloned at HEAD, 2026-12-26),
 
 ### Upstream reference env (docker/Dockerfile, docker/compose.yml)
 `HOME=/data/home XDG_CONFIG_HOME=/data/config PI_WEB_HOST=0.0.0.0 PI_WEB_PORT=8504 PI_WEB_DATA_DIR=/data/pi-web PI_WEB_SESSIOND_SOCKET=/data/pi-web/sessiond.sock PI_CODING_AGENT_DIR=/data/pi-agent`. Upstream's Docker setup mounts the host Docker socket and host paths (do NOT copy that; we do not want it). Upstream binds published port to 127.0.0.1 on the host.
+
+## Ownership for the PR-workflow phase (supersedes the table above for these pairs)
+| Pair | Owns |
+|---|---|
+| impl-overlay / rev-overlay | `agents/**` (example overlay), `scripts/gen-compose`, `scripts/build`, `scripts/deploy`, `scripts/lib.sh`, `scripts/new-agent`, `images/base/start.sh`, `images/base/pi-merge.sh`, `tests/pi-merge-test.sh`, `images/README.md` |
+| impl-propose / rev-propose | `.github/**`, `scripts/check-pr-scope`, `tests/check-pr-scope-test.sh`, `images/base/bin/**` (gh token and credential helpers), `images/base/AGENTS.md` (only a new "Proposing changes" section), `docs/github-setup.md` |
+| net pair (unchanged) | `scripts/grant-lan|revoke-lan|firewall-apply`, `systemd/**` |
+Shared file `images/base/Dockerfile`: each pair edits only its own marked block, `# <overlay>` ... `# </overlay>` and `# <propose>` ... `# </propose>`. Add the block if it doesn't exist yet, and don't edit outside it.

@@ -256,7 +256,7 @@ sudo scripts/remove-agent proj-foo                  # removes container and comp
 sudo scripts/remove-agent proj-foo --purge-data     # also deletes both, after you retype the name
 ```
 
-`remove-agent` never runs `docker compose down -v`. It removes the agent's network too: it recreates the gateway and `llm-proxy` without it (requests in flight through the proxy are cut off).
+`remove-agent` never runs `docker compose down -v`. It removes the agent's network too: it recreates the gateway (open UI connections are dropped) and `llm-proxy` (requests in flight are cut off) without it.
 
 It also prints any outstanding LAN grants. Clean up by hand:
 

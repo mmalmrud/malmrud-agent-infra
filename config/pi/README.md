@@ -47,3 +47,5 @@ These files are committed. API keys go in `secrets/<name>.env` (for example
 A runtime file that is not a JSON object is moved to `<file>.json.bak` and rebuilt from the repo
 files. A broken file in the repo (base or type) makes the merge fail and the container refuse to
 start, on purpose: fix the repo file.
+
+**Note:** a project's own `<project>/.pi/settings.json` (e.g. in a repo cloned into `/workspace`) overrides these agent-dir settings for that project only, per pi's settings precedence.

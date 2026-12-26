@@ -1,0 +1,94 @@
+# pi-web fleet: revised plan
+
+## Context
+Mikael's sketch runs a pi-web gateway plus one container per agent "session" on a single Proxmox VM.
+The review found that the "total isolation" claim doesn't hold as written: agents share a network, tokens are optional,
+everything runs as root, and agents can reach the whole LAN. It also found build issues: the bind address, node-pty on slim,
+start.sh without supervision, and the danger of `down -v`. The repo `malmrud-agent-infra` is empty.
+
+Decisions from the Q&A:
+- **Threat model: mostly trusted, hygiene.** Hardening should be cheap defaults, not a fortress.
+- **Unit: one long-lived container per project.** Many pi chats inside one container is fine.
+- **Model auth: an API key per container**, injected from a secrets env file.
+- **Files: the workspace bind mount is the source of truth**, not git. Some agents do non-code work (3D modelling, chat),
+  so `/srv/agents/<name>/` holds everything. Git is optional per agent type.
+- **Blast radius:** a compromised agent may damage only its own project files and the hosts it has been granted.
+  Recovery is by backup or redeploy.
+- **LAN: deny by default, with temporary per-project grants** (e.g. Home Assistant over SSH). Each agent gets its own SSH key at
+  creation, and the agent can show its pubkey on request.
+- **Docker in agents: not yet.** Leave room for a Sysbox runtime later; never mount docker.sock.
+
+## Key design corrections to the sketch
+1. **Per-agent network.** Each agent gets network `net-<name>`, which only that agent and the gateway join. Agents can't reach each other.
+   Give each agent a static IP on its network, so firewall rules can target it.
+2. **Mandatory bearer token per agent**, generated at creation and stored in `secrets/<name>.env` (gitignored). The gateway
+   also gets auth. Its port stays on 127.0.0.1 or the Tailscale interface, and no model keys go on the gateway.
+3. **Non-root `agent` user (uid 1000)** in the base image, matching the bind-mount owner. Also `init: true`,
+   `no-new-privileges`, `pids_limit`, `mem_limit`, and `cpus`. Not `cap_drop ALL`, which would be overkill for hygiene and breaks some tools.
+4. **Supervised start.sh.** Run sessiond and the server, use `wait -n` to exit if either dies, and add a HEALTHCHECK on `/` or the API.
+5. **Bind explicitly to 0.0.0.0** through pi-web's host env var (name to be verified).
+6. **Builds:** pin Node/pi/pi-web with ARG and date-tag the images. Add `build-essential`/`python3` in a builder stage, or drop them after
+   installing node-pty. Check the npm flag.
+7. **Generated compose.** Run `agents.yaml` (name, type, LAN grants) through `scripts/gen-compose` to produce `compose.yaml`. Don't use
+   `container_name` copy-paste. Removing an agent is a script, never `down -v`.
+
+## Blast-radius containment (compromised agent → only its own files and granted hosts)
+- **Only its own data is mounted:** `/srv/agents/<name>/{workspace,config}`. No shared volumes, no docker.sock, and no host paths beyond that.
+- **Agents can't call the gateway.** Connections go one way, gateway → agent. A DOCKER-USER rule drops new connections from agent IPs
+  to the gateway's IP and allows only established and related traffic. Without this rule, an agent could reach the gateway, and the gateway holds every token and has a shell.
+- **The agent can't touch its backups.** Backups are pulled from the VM host, using restic or PBS to a target the agents have no route to.
+  They are versioned, so a compromised agent that deletes its workspace loses nothing older than the last snapshot.
+- **Scoped credentials only:** a per-container model API key (revocable on its own), and git deploy keys per repo rather than account-wide PATs.
+- **Non-root plus `no-new-privileges`** as defaults. A container escape is still outside this threat model, and the VM remains the outer boundary.
+- **Redeploy:** `remove-agent` + `new-agent` + restoring `/srv/agents/<name>` from backup gives a clean container with the project's data.
+
+## Non-code agents
+- Agent types can be any toolchain, for example `agent-3d` with Blender, CLI only, headless. The image hierarchy already allows this.
+- Large binary files: put `/srv/agents` on a dedicated VM data disk, sized for 3D assets, and keep it in the backup set.
+- Open item: whether 3D work needs a GPU or a GUI (VNC or noVNC in the container, or GPU passthrough to the VM). Decide this when the first 3D agent type is designed.
+
+## Shared base instructions
+- The base image ships a global instructions file for all agents (pi's global AGENTS.md, path to be verified): `images/base/AGENTS.md`.
+  **Its contents are deferred.** Create a placeholder now. It will also hold the SSH-pubkey line below.
+  Agent-type images may append their own type-specific instructions.
+
+## SSH key + temporary LAN access
+- On first boot, start.sh runs `ssh-keygen -t ed25519 -C "agent-<name>"` if `~/.ssh/id_ed25519` is missing (persisted in the config volume).
+  It also copies the pubkey to `/workspace/.agent/ssh.pub`, so you can read it from the host bind mount too.
+- A shared global prompt baked into the base image (pi's global AGENTS.md, path to be verified) says: "Your SSH public key is at
+  ~/.ssh/id_ed25519.pub. Show it when the user asks for it or when you need access to a host."
+- **NAT hole:** containers are masqueraded behind the VM's IP, so the receiving host sees the VM's address, not the agent's. So:
+  - The per-agent restriction is enforced **on the VM**. `scripts/grant-lan <agent> <ip> <port>` adds a DOCKER-USER
+    iptables ACCEPT for the agent's static IP to that ip:port, then prints the pubkey. `revoke-lan` removes it. The default rule
+    drops RFC1918 from agent networks, except the gateway and DNS.
+  - On the receiving host, add the key to authorized_keys with `from="<VM IP>"` and the agent-name comment. Revocation is
+    removing that line plus `revoke-lan`. `remove-agent` lists outstanding grants as a reminder.
+- Grants are recorded in `agents.yaml`, so they survive reboot. A systemd unit on the VM re-applies the iptables rules after Docker starts.
+
+## Repo layout
+- `images/base/` Dockerfile, start.sh, AGENTS.md (the global prompt)
+- `images/agent-<type>/Dockerfile`
+- `agents.yaml`, generated `compose.yaml`
+- `scripts/` build, gen-compose, new-agent, remove-agent, grant-lan, revoke-lan, firewall-apply
+- `secrets/` (gitignored), with `/srv/agents/<name>/workspace` on the VM as the bind root
+- `docs/` (the revised design doc and runbook)
+
+## Execution (agent-team workflow, per CLAUDE.md)
+0. A research teammate (Sonnet, no reviewer) checks the pi-web and pi facts: the bind host env var, the auth token config, gateway registry
+   persistence and auto-reconnect, the global AGENTS.md path, the node-pty install flag, and the version-mismatch rule.
+   Its findings go into `.claude/team-brief.md`, the shared brief (ownership map, conventions, test commands).
+1. In parallel:
+   - `impl-images`/`rev-images` own `images/**`.
+   - `impl-fleet`/`rev-fleet` own `agents.yaml`, `scripts/gen-compose`, `new-agent`, and `remove-agent`.
+   - `impl-net`/`rev-net` own `scripts/grant-lan`, `revoke-lan`, `firewall-apply`, and the systemd unit.
+2. The lead merges one pair at a time and updates `docs/`.
+
+## Verification
+- `docker compose config` passes, and the images build from clean with the pinned versions.
+- From agent A, `curl` to agent B's 8504 fails, and `curl` to the gateway fails at the network level.
+- From inside an agent, the backup target and other agents' `/srv/agents/*` paths can't be reached.
+- Delete an agent's workspace, restore it from backup, and redeploy → the project's files are back.
+- From an agent, the HA IP is unreachable. After `grant-lan`, `ssh` with the agent key works. After `revoke-lan`, it fails again.
+- `/workspace/.agent/ssh.pub` exists, and asking the agent "what's your ssh key" returns it.
+- Kill sessiond → the container restarts and the healthcheck reports unhealthy in the meantime.
+- Reboot the VM → the containers come up, the firewall rules are re-applied, and the gateway shows all machines reachable.

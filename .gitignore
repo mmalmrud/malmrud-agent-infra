@@ -1,3 +1,24 @@
+# Secrets: per-agent API keys, GitHub App key and ids
 secrets/
+*.pem
+*.key
+id_ed25519*
+
+# Generated locally by gen-compose / build (pins PIWEB_TAG)
 .env
+.env.*
+
+# Local compose overrides
+compose.override.yaml
+docker-compose.override.yml
+
+# Claude Code: agent worktrees and personal settings
 .claude/worktrees/
+.claude/settings.local.json
+
+# Editor and OS noise
+*.swp
+*~
+.vscode/
+.idea/
+.DS_Store

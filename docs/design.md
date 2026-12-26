@@ -137,3 +137,11 @@ If the overlay exists, `scripts/build` builds `piweb/agent-<name>`, and gen-comp
 - The base AGENTS.md has a short section on the proposal workflow: clone into `/workspace/.infra`, branch, edit only the allowed paths, push, `gh pr create`.
 
 **Residual risk.** Every agent holds the same App key. A compromised agent can push branches and open or close PRs on this repo, which is contained: nothing merges without the owner, and nothing deploys without the owner running deploy. Review must still read diffs, especially Dockerfile RUN lines.
+
+## Operator README (queued)
+- Root `README.md`, written for a human operator. It covers:
+  - installing the infra from scratch: the Proxmox VM, Docker, host packages, the data disk, `systemd/piweb-firewall.service`, the GitHub App per `docs/github-setup.md`, the first build and deploy, and registering machines in the gateway;
+  - full CRUD for agents: create (`new-agent`), read (`list-agents`, status, logs, ssh.pub), update (`update-agent` for type, mem and cpus, plus the overlay and config edit paths) and delete (`remove-agent`, with and without purge);
+  - LAN grants, reviewing and merging agent PRs, deploy, upgrades, and backup and restore.
+- New scripts it needs: `scripts/list-agents` and `scripts/update-agent`.
+- Written after the net, overlay and propose pairs merge, so the commands it shows match the code.

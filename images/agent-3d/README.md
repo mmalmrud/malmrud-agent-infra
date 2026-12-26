@@ -21,7 +21,7 @@ needs Python 3.12 and bookworm has 3.11. Versions: `requirements.txt` (direct) a
 |---|---|
 | `cad-new <name>` | new project folder from `lib/template/` |
 | `cad-export <script.py\|.scad> [-o DIR]` | STEP, STL, 3MF into `out/` next to the script (`result`: a shape or a dict of named parts) |
-| `cad-render <file> [out.png] [--section x\|y\|z[=pos]] [--separate]` | isometric, top, front, right |
+| `cad-render <file> [out.png] [--section x\|y\|z[=pos]] [--separate]` | one sheet, 2x3: isometric, top, front, right, iso-back, iso-bottom |
 | `cad-check <file> [--bed XxYxZ] [--min-wall 1.2] [--expect XxYxZ] [--json]` | exit 0 ok or warnings, 1 fail, 2 bad input; saves `<file>.check.json` |
 
 Limits of `cad-check`: wall thickness is estimated by sampling rays (small thin spots can be missed), overhangs are

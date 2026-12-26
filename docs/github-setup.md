@@ -40,7 +40,7 @@ Agents also need `INFRA_REPO=mmalmrud/malmrud-agent-infra` in their environment 
 
 Check it works (on the VM, or anywhere with the pem):
 ```sh
-GH_APP_PEM=secrets/github-app.pem set -a; . secrets/github-app.env; set +a
+set -a; . secrets/github-app.env; set +a
 GH_APP_PEM=secrets/github-app.pem images/base/bin/piweb-gh-token | wc -c   # prints a length, not the token
 ```
 

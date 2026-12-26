@@ -12,6 +12,9 @@ chmod 700 "$HOME/.ssh"
 if [ ! -f "$HOME/.ssh/id_ed25519" ]; then
   ssh-keygen -q -t ed25519 -N "" -C "agent-${AGENT_NAME:-unknown}" -f "$HOME/.ssh/id_ed25519"
 fi
+if [ ! -f "$HOME/.ssh/id_ed25519.pub" ]; then
+  ssh-keygen -y -f "$HOME/.ssh/id_ed25519" > "$HOME/.ssh/id_ed25519.pub"
+fi
 cp "$HOME/.ssh/id_ed25519.pub" /workspace/.agent/ssh.pub
 
 # Global instructions: copied on EVERY start (not only first boot) so that
@@ -22,6 +25,16 @@ cp /opt/piweb/AGENTS.md "$PI_CODING_AGENT_DIR/AGENTS.md"
 if [ -f /opt/piweb/AGENTS.type.md ]; then
   { echo; cat /opt/piweb/AGENTS.type.md; } >> "$PI_CODING_AGENT_DIR/AGENTS.md"
 fi
+
+STOPPING=0
+SESSIOND_PID=""
+SERVER_PID=""
+term() {
+  STOPPING=1
+  # shellcheck disable=SC2086
+  kill -TERM $SESSIOND_PID $SERVER_PID 2>/dev/null || true
+}
+trap term TERM INT
 
 rm -f "$SOCK"
 node "$PIWEB_DIR/dist/server/sessiond.js" &
@@ -37,11 +50,12 @@ done
 node "$PIWEB_DIR/dist/server/index.js" &
 SERVER_PID=$!
 
-term() { kill -TERM "$SESSIOND_PID" "$SERVER_PID" 2>/dev/null || true; }
-trap term TERM INT
-
-# Exit non-zero as soon as either process dies.
+# Exit non-zero as soon as either process dies (zero on a requested stop).
 wait -n || true
+if [ "$STOPPING" -eq 1 ]; then
+  wait || true
+  exit 0
+fi
 echo "a pi-web process exited; shutting down" >&2
 term
 wait || true

@@ -22,3 +22,7 @@ Copy `agent-example/`, install the toolchain as root (then `USER node`), and edi
 ## Runtime
 Runs as `node` (uid 1000). Needs `/data` (config volume) and `/workspace` (bind mount) writable by uid 1000.
 Set `AGENT_NAME` for the SSH key comment. Not verified with a real build unless noted in the commit/PR.
+
+## Notes
+- `PI_CODING_AGENT_DIR=/data/home/.pi/agent` (not upstream's `/data/pi-agent`): keeps pi's state under `$HOME` so one `/data` volume holds everything.
+- python3 is kept in the runtime stage deliberately: agents commonly need it for scripting; build tools (make, g++) are not.

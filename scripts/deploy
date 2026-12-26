@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Manual deploy, run on the VM by the owner. Never run automatically.
+# Usage: deploy [--dry-run]
+set -euo pipefail
+# shellcheck source-path=SCRIPTDIR source=lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+dry=0
+case "${1:-}" in
+  "") ;;
+  --dry-run) dry=1 ;;
+  *) echo "usage: $0 [--dry-run]" >&2; exit 2 ;;
+esac
+
+cd "$ROOT"
+[[ -z "$(git status --porcelain)" ]] || die "working tree is dirty; commit or discard changes first"
+
+old="$(git rev-parse HEAD)"
+if [[ $dry -eq 1 ]]; then
+  info "[dry-run] would run: git pull --ff-only"
+  git fetch --quiet
+  if upstream="$(git rev-parse '@{u}' 2>/dev/null)" && [[ "$upstream" != "$old" ]]; then
+    git log --stat "$old..$upstream"
+  else
+    info "[dry-run] already up to date"
+  fi
+  for step in scripts/build scripts/gen-compose "docker compose up -d --remove-orphans=false"; do
+    info "[dry-run] would run: $step"
+  done
+  [[ ! -x scripts/firewall-apply ]] || info "[dry-run] would run: scripts/firewall-apply"
+  exit 0
+fi
+
+git pull --ff-only
+new="$(git rev-parse HEAD)"
+if [[ "$old" == "$new" ]]; then
+  info "no new commits"
+else
+  git log --stat "$old..$new"
+fi
+
+have_docker || die "docker compose is required"
+scripts/build
+scripts/gen-compose
+docker compose up -d --remove-orphans=false
+if [[ -x scripts/firewall-apply ]]; then
+  scripts/firewall-apply
+else
+  warn "scripts/firewall-apply not found; skipping"
+fi
+info "deployed $new"

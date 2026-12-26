@@ -38,4 +38,18 @@ d="$t/e"; mkdir "$d"; echo '[]' > "$d/settings.json"
 merge_pi_config "$base" "$t/none" "$d" 2>/dev/null
 eq "non-object runtime replaced" "$d/settings.json" "$(cat "$base/settings.json")"
 merge_pi_config "$base" "$t/none" "$d"; eq "idempotent" "$d/settings.json" "$(cat "$base/settings.json")"
+# agent layer: runtime <- base <- type <- agent
+agt="$t/agent"; mkdir -p "$agt"
+echo '{"defaultModel":"agent-model","extra":true}' > "$agt/settings.json"
+echo '{"only":"agent"}' > "$agt/agent-only.json"
+d="$t/f"; mkdir "$d"; echo '{"theme":"dark"}' > "$d/settings.json"
+merge_pi_config "$base" "$typ" "$d" "$agt"
+eq "agent wins over type" "$d/settings.json" \
+  "$(jq -c '.theme="dark"|.defaultModel="agent-model"|.extra=true' <<<'{"$schema":"https://pi.dev/schemas/settings.schema.json","defaultProvider":"anthropic","defaultThinkingLevel":"medium"}')"
+eq "agent-only file merged" "$d/agent-only.json" '{"only":"agent"}'
+d="$t/g"; merge_pi_config "$base" "$typ" "$d" "$t/none-agent"
+eq "missing agent dir ok" "$d/settings.json" \
+  "$(jq -c '.defaultModel="claude-opus-5-5"' "$base/settings.json")"
+d="$t/h"; merge_pi_config "$base" "$typ" "$d" "$agt"; merge_pi_config "$base" "$typ" "$d" "$agt"
+eq "agent layer idempotent" "$d/settings.json" "$(jq -c . "$d/settings.json")"
 exit "$fail"

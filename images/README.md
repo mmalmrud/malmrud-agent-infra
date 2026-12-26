@@ -1,0 +1,24 @@
+# Images
+
+## Build order
+1. `images/base` -> `piweb/base:<tag>` (also used as-is by the gateway)
+2. `images/agent-<type>` -> `piweb/<type>:<tag>` (FROM `piweb/base:${PIWEB_TAG}`)
+
+Build context for each image is its own directory:
+`docker build -t piweb/base:2026-12-26 images/base`
+`docker build --build-arg PIWEB_TAG=2026-12-26 -t piweb/example:2026-12-26 images/agent-example`
+
+## Build ARGs (base)
+- `NODE_VERSION` (default 22.22.2; packages need >= 22.19)
+- `PI_VERSION` (`@earendil-works/pi-coding-agent`, default 1.12.0)
+- `PIWEB_VERSION` (`@jmfederico/pi-web`, default 1.202612.6)
+
+Roll the gateway and all agents from the same pin; mixed pi-web versions are unsupported.
+
+## Adding a type
+Copy `agent-example/`, install the toolchain as root (then `USER node`), and edit `AGENTS.type.md`.
+`start.sh` appends it to the shared global AGENTS.md on every start.
+
+## Runtime
+Runs as `node` (uid 1000). Needs `/data` (config volume) and `/workspace` (bind mount) writable by uid 1000.
+Set `AGENT_NAME` for the SSH key comment. Not verified with a real build unless noted in the commit/PR.

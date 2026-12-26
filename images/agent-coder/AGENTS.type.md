@@ -32,5 +32,5 @@ In addition to the brief's acceptance criteria:
 - Python: `uv` (preferred) or pip. Use a virtual environment per project, keep it out of git, and do not install into the system Python.
 - JavaScript: `node`, `npm`, `pnpm`. Use the package manager whose lockfile the project has.
 - Native code: `gcc`, `g++`, `make`, `pkg-config`.
-- Other: `sqlite3`, `shellcheck`, `rg`, `fd`, `tree`, `jq`, `gh`.
+- Other: `sqlite3`, `shellcheck`, `rg`, `fd`, `tree`, `jq`, `gh`. System python also has the `regex` module.
 - You have no root. User-level installs (`uv tool install`) persist in `~/.local`; a missing system package needs a change to your image (see "Proposing changes to your own harness").

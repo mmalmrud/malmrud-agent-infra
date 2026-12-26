@@ -12,10 +12,12 @@ USER root
 #   for Python and Node packages, and C/C++ projects.
 # - python3-pip: pip outside a venv (`pip install --user`).
 # - sqlite3, shellcheck, tree: everyday inspection and linting.
+# - python3-regex: the `regex` module for text tasks, importable by the system python
+#   (venvs need --system-site-packages or their own install). jq is already in the base.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       build-essential pkg-config python3-dev python3-pip \
-      sqlite3 shellcheck tree \
+      sqlite3 shellcheck tree python3-regex \
  && rm -rf /var/lib/apt/lists/*
 
 # Installed with npm rather than corepack: corepack would download pnpm on first use,

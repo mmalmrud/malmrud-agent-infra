@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Usage: check-pr-scope <base> <head-branch> [head-ref]
+# Agent branches (agent/<name>/<topic>) may only change images/agent-<type>/** and
+# agents/<name>/** where <name> is listed in agents.yaml on <base>. Other branches pass.
+# head-ref (default: head-branch) is the git ref to diff; head-branch is used for the name only.
+set -euo pipefail
+
+base="${1:?usage: check-pr-scope <base> <head-branch> [head-ref]}"
+branch="${2:?usage: check-pr-scope <base> <head-branch> [head-ref]}"
+ref="${3:-$branch}"
+
+if [[ "$branch" != agent/* ]]; then
+  echo "not an agent branch ($branch): scope check skipped"
+  exit 0
+fi
+
+if [[ ! "$branch" =~ ^agent/([a-z0-9][a-z0-9-]*)/[A-Za-z0-9._/-]+$ ]]; then
+  echo "branch '$branch' must look like agent/<name>/<topic>" >&2
+  exit 1
+fi
+name="${BASH_REMATCH[1]}"
+
+# Find <name>'s type in agents.yaml on base (no yq needed).
+type="$(git show "$base:agents.yaml" | awk -v n="$name" '
+  /^[[:space:]]*-[[:space:]]*name:/ { cur=$0; sub(/^.*name:[[:space:]]*/, "", cur); gsub(/["'\'' \r]/, "", cur); intype=(cur==n); found=found||intype; next }
+  intype && /^[[:space:]]+type:/ { t=$0; sub(/^.*type:[[:space:]]*/, "", t); sub(/[[:space:]]*#.*$/, "", t); gsub(/["'\'' \r]/, "", t); print t; exit }
+')" || { echo "cannot read agents.yaml on $base" >&2; exit 1; }
+if [[ -z "$type" ]]; then
+  echo "agent '$name' is not in agents.yaml on $base (or has no type)" >&2
+  exit 1
+fi
+
+# agents.yaml types may or may not already carry the "agent-" prefix.
+type_dir="images/agent-${type#agent-}/"
+overlay_dir="agents/$name/"
+
+bad=()
+while IFS= read -r f; do
+  [[ -n "$f" ]] || continue
+  case "$f" in
+    "$type_dir"*|"$overlay_dir"*) ;;
+    *) bad+=("$f") ;;
+  esac
+done < <(git diff --name-only --no-renames "$base...$ref")
+
+if (( ${#bad[@]} )); then
+  echo "files outside the allowed scope ($type_dir, $overlay_dir) for $branch:" >&2
+  printf '  %s\n' "${bad[@]}" >&2
+  exit 1
+fi
+echo "scope ok for $branch (type dir $type_dir, overlay $overlay_dir)"

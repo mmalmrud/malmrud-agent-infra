@@ -36,6 +36,21 @@ COPY start.sh /usr/local/bin/start.sh
 RUN chmod 0755 /usr/local/bin/start.sh \
  && mkdir -p /data /workspace && chown node:node /data /workspace
 
+# <propose>
+# GitHub CLI (official apt repo) + helpers for proposing changes to the harness via PR.
+USER root
+RUN mkdir -p -m 755 /etc/apt/keyrings \
+ && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /etc/apt/keyrings/githubcli-archive-keyring.gpg \
+ && chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg \
+ && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" > /etc/apt/sources.list.d/github-cli.list \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends gh openssl \
+ && rm -rf /var/lib/apt/lists/*
+COPY bin/ /usr/local/bin/
+RUN chmod 0755 /usr/local/bin/piweb-gh-token /usr/local/bin/git-credential-piweb /usr/local/bin/piweb-propose \
+ && git config --system credential.https://github.com.helper piweb
+# </propose>
+
 ENV HOME=/data/home \
     XDG_CONFIG_HOME=/data/config \
     PI_WEB_HOST=0.0.0.0 \

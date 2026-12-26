@@ -82,10 +82,11 @@ services:
       AGENT_NAME: "coder"
       AGENT_TYPE: "agent-coder"
       INFRA_REPO: "mmalmrud/malmrud-agent-infra"
-      ANTHROPIC_BASE_URL: "http://llm-proxy:8080"
       ANTHROPIC_OAUTH_TOKEN: "sk-ant-oat01-piweb-placeholder"
       ANTHROPIC_API_KEY: ""
+      ANTHROPIC_BASE_URL: "http://llm-proxy:8080/anthropic"
       ANTHROPIC_AUTH_TOKEN: ""
+      PIWEB_MODELS_SHA: "429fe99ea9a39a1f"
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8504/api/pi-web/runtime"]
       interval: 30s
@@ -102,7 +103,7 @@ services:
       - ${AGENTS_ROOT:-/srv/agents}/coder/workspace:/workspace
       - ${AGENTS_ROOT:-/srv/agents}/coder/data:/data
       - ./secrets/github-app.pem:/run/secrets/github-app.pem:ro
-      - ./images/llm-proxy/pi-models.json:/opt/piweb/pi/models.json:ro
+      - ./config/llm-proxy/pi-models.json:/opt/piweb/pi/models.json:ro
     networks:
       net-coder:
         ipv4_address: 172.30.2.10
@@ -125,10 +126,11 @@ services:
       AGENT_NAME: "cad"
       AGENT_TYPE: "agent-3d"
       INFRA_REPO: "mmalmrud/malmrud-agent-infra"
-      ANTHROPIC_BASE_URL: "http://llm-proxy:8080"
       ANTHROPIC_OAUTH_TOKEN: "sk-ant-oat01-piweb-placeholder"
       ANTHROPIC_API_KEY: ""
+      ANTHROPIC_BASE_URL: "http://llm-proxy:8080/anthropic"
       ANTHROPIC_AUTH_TOKEN: ""
+      PIWEB_MODELS_SHA: "429fe99ea9a39a1f"
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8504/api/pi-web/runtime"]
       interval: 30s
@@ -145,12 +147,12 @@ services:
       - ${AGENTS_ROOT:-/srv/agents}/cad/workspace:/workspace
       - ${AGENTS_ROOT:-/srv/agents}/cad/data:/data
       - ./secrets/github-app.pem:/run/secrets/github-app.pem:ro
-      - ./images/llm-proxy/pi-models.json:/opt/piweb/pi/models.json:ro
+      - ./config/llm-proxy/pi-models.json:/opt/piweb/pi/models.json:ro
     networks:
       net-cad:
         ipv4_address: 172.30.3.10
 
-  # Credential proxy: swaps the agents' placeholder for the real credential. No published port.
+  # Credential proxy: swaps the agents' placeholders for the real credentials. No published port.
   llm-proxy:
     image: piweb/llm-proxy:${PIWEB_TAG}
     build: ./images/llm-proxy
@@ -164,6 +166,10 @@ services:
     security_opt: ["no-new-privileges:true"]
     pids_limit: 64
     mem_limit: 128m
+    environment:
+      PIWEB_PROVIDERS_SHA: "cc893a4df8034e6b"
+    volumes:
+      - ./config/llm-proxy/providers.conf:/etc/llm-proxy/providers.conf:ro
     env_file:
       - path: secrets/llm-proxy.env
         required: false

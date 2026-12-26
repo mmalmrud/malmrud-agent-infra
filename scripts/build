@@ -19,7 +19,7 @@ for dir in images/agent-*/; do
 done
 
 # Per-agent overlays: agents/<name>/ for every agent in agents.yaml. A Dockerfile there is used
-# as-is (FROM piweb/<type>:${PIWEB_TAG}); with only pi/ or AGENTS.md a standard one is generated.
+# as-is (FROM piweb/<type>:${PIWEB_TAG}); with only pi/, AGENTS.md or skills/ a standard one is generated.
 if [[ -f "$AGENTS_YAML" ]]; then
   require_yq
   tmpdf=""
@@ -40,6 +40,7 @@ if [[ -f "$AGENTS_YAML" ]]; then
         echo "FROM piweb/$type:\${PIWEB_TAG}"
         [[ ! -d "$odir/pi" ]] || echo "COPY pi/ /opt/piweb/pi.agent/"
         [[ ! -f "$odir/AGENTS.md" ]] || echo "COPY AGENTS.md /opt/piweb/AGENTS.agent.md"
+        [[ ! -d "$odir/skills" ]] || echo "COPY skills/ /opt/piweb/skills.agent/"
       } > "$tmpdf"
       dockerfile="$tmpdf"
     fi

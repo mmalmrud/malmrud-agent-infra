@@ -38,15 +38,26 @@ while grep -qx "172.30.$n.0/24" <<< "$used"; do n=$((n + 1)); done
 subnet="172.30.$n.0/24"
 ip="172.30.$n.10"
 
-# Secrets file (kept if it already exists). pi-web has no inbound auth: isolation is network-only.
+# <llm-proxy>
+# Per-agent env file for anything except the model credential. pi-web has no inbound auth: isolation is network-only.
 mkdir -p "$SECRETS_DIR"; chmod 700 "$SECRETS_DIR"
 envfile="$SECRETS_DIR/$name.env"
 if [[ -e "$envfile" ]]; then
   warn "$envfile already exists; keeping it"
 else
-  ( umask 077; printf '%s=\n' "$API_KEY_VAR" > "$envfile" )
+  ( umask 077; echo "# Extra env for agent $name. Never the model credential: that lives in secrets/llm-proxy.env." > "$envfile" )
   chmod 600 "$envfile"
 fi
+# The model credential, shared by the fleet, held only by the llm-proxy service. Created once.
+llm_envfile="$SECRETS_DIR/llm-proxy.env"
+if [[ ! -e "$llm_envfile" ]]; then
+  ( umask 077; printf '%s\n' \
+    "# Set exactly one (no quotes), then: docker compose up -d llm-proxy" \
+    "#ANTHROPIC_OAUTH_TOKEN=" \
+    "#ANTHROPIC_API_KEY=" > "$llm_envfile" )
+  chmod 600 "$llm_envfile"
+fi
+# </llm-proxy>
 
 # Data dirs (data = pi-web state, pi agent dir, ~/.ssh under /data/home; plus the gateway's).
 dirs=("$AGENTS_ROOT/$name" "$AGENTS_ROOT/$name/workspace" "$AGENTS_ROOT/$name/data"
@@ -70,6 +81,9 @@ ok=1
 if [[ $no_up -eq 0 ]]; then
   have_docker || die "docker compose not available (use --no-up)"
   (cd "$ROOT" && docker compose up -d "piweb-$name")
+  # <llm-proxy>
+  (cd "$ROOT" && docker compose up -d llm-proxy) || warn "could not update llm-proxy"
+  # </llm-proxy>
   # Gateway must join the new network too.
   (cd "$ROOT" && docker compose up -d gateway) || warn "could not update gateway"
 else
@@ -82,6 +96,11 @@ echo
 echo "Agent '$name' created (IP $ip, network net-$name)."
 echo "  Gateway UI: http://$gw_bind"
 echo "  Register http://piweb-$name:8504 in the gateway, no token needed."
-echo "  Set $API_KEY_VAR in $envfile, then: docker compose up -d piweb-$name"
+# <llm-proxy>
+if ! grep -qsE '^ANTHROPIC_(OAUTH_TOKEN|API_KEY)=.' "$llm_envfile"; then
+  echo "  Model credential not set yet: put ANTHROPIC_OAUTH_TOKEN=... (claude setup-token) or ANTHROPIC_API_KEY=..."
+  echo "  in $llm_envfile (mode 600), then: scripts/gen-compose && docker compose up -d"
+fi
+# </llm-proxy>
 echo "  Optional per-agent overlay: agents/$name/ (pi/*.json, AGENTS.md, Dockerfile); see images/README.md."
 echo "  After adding one: scripts/build && scripts/gen-compose, then docker compose up -d piweb-$name"

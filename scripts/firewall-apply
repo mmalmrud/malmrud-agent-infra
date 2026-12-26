@@ -10,6 +10,7 @@
 #   1. ACCEPT ESTABLISHED,RELATED
 #   2. ACCEPT DNS (udp/tcp 53) to the upstream resolvers
 #   3. ACCEPT each lan_grant (agent ip -> grant ip:port, tcp)
+#   3b. ACCEPT the credential proxy (.3 of its subnet, tcp 8080)
 #   4. DROP NEW connections agent -> gateway (.2 of its subnet)   [CRITICAL]
 #   5. DROP RFC1918, 100.64/10, link-local destinations
 #   6. RETURN (internet allowed)
@@ -83,6 +84,7 @@ for name in "${names[@]}"; do
     [[ -z $gip ]] && continue
     add "-A $chain -s $ip -d $gip -p tcp --dport $gport -j ACCEPT"
   done < <(yq -r '.agents[] | select(.name == strenv(N)) | (.lan_grants // [])[] | [.ip, .port] | @tsv' "$yaml")
+  add "-A $chain -s $ip -d ${subnet%.*}.3 -p tcp --dport 8080 -j ACCEPT"   # llm-proxy
   add "-A $chain -s $ip -d $gw -m conntrack --ctstate NEW -j DROP"
   for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 169.254.0.0/16; do
     add "-A $chain -s $ip -d $net -j DROP"

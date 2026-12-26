@@ -207,6 +207,43 @@ sudo scripts/remove-agent proj-foo --purge-data     # also deletes both, after y
 
 To recreate from backup: `new-agent` with the same name, restore `/srv/agents/proj-foo` (keep uid/gid 1000), `docker compose up -d piweb-proj-foo`.
 
+<!-- <llm-proxy> -->
+## Model credential (llm-proxy)
+
+The real Anthropic credential lives only in the `llm-proxy` service. Agent containers get a fixed,
+non-secret placeholder and talk to `http://llm-proxy:8080`, which swaps in the real credential and
+forwards to `api.anthropic.com` (only `/v1/`, TLS verified). The proxy is `.3` on every agent network,
+publishes no port, and the firewall lets each agent reach it on TCP 8080 only. Details:
+`images/llm-proxy/README.md`. This replaces the per-agent API keys mentioned elsewhere in this file.
+
+**Set it up (once).** `new-agent` creates `secrets/llm-proxy.env` (mode 600); otherwise create it yourself.
+Set exactly one, without quotes: `ANTHROPIC_OAUTH_TOKEN=...` (from `claude setup-token`) or
+`ANTHROPIC_API_KEY=...`. Then `scripts/gen-compose && docker compose up -d`.
+To rotate, edit the file and `docker compose up -d llm-proxy`. Run `gen-compose` again if you switch
+between token and key.
+
+**Migrate an existing install.**
+1. `( umask 077; grep -h '^ANTHROPIC_OAUTH_TOKEN=' secrets/coder.env > secrets/llm-proxy.env )`
+   (use your agent's file, and `ANTHROPIC_API_KEY` if that is what you have).
+2. Remove the credential lines from every `secrets/<agent>.env` (keep the files).
+3. `scripts/build && scripts/gen-compose && docker compose up -d && sudo scripts/firewall-apply`
+   (or `sudo scripts/deploy` after step 2).
+4. If anyone ran `/login` inside an agent, delete the `anthropic` entry in its `auth.json`: a stored
+   credential overrides the placeholder, and it is a real secret inside the container.
+5. The old credential has been readable by agents. Revoke it and put a fresh one in the proxy.
+
+**Check.** `docker compose logs llm-proxy` shows one line per request (source IP, method, path, status).
+`docker compose exec piweb-<name> pi -p "Reply with PONG"` should answer. A 502 means the proxy cannot
+resolve or reach `api.anthropic.com`; after a host DNS change, `docker compose restart llm-proxy`.
+
+**Residual risk.**
+- A compromised agent can spend your quota through the proxy while it runs. It cannot read the credential.
+- It can call any `/v1/` endpoint the credential allows. All agents share one credential, so with an API key
+  that includes account-wide resources such as uploaded files and message batches.
+- The gateway containers and the VM host can reach the proxy too; anyone with Docker access on the VM can
+  read the credential (`docker inspect`).
+<!-- </llm-proxy> -->
+
 ## LAN access grants
 
 Agents cannot reach RFC1918 / link-local addresses by default. Grant one host and port at a time:

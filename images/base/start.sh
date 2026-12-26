@@ -41,10 +41,12 @@ node "$PIWEB_DIR/dist/server/sessiond.js" &
 SESSIOND_PID=$!
 
 for _ in $(seq 1 60); do
+  [ "$STOPPING" -eq 1 ] && { wait || true; exit 0; }
   [ -S "$SOCK" ] && break
   kill -0 "$SESSIOND_PID" 2>/dev/null || { echo "sessiond exited during startup" >&2; exit 1; }
   sleep 0.5
 done
+[ "$STOPPING" -eq 1 ] && { wait || true; exit 0; }
 [ -S "$SOCK" ] || { echo "sessiond socket $SOCK did not appear" >&2; kill "$SESSIOND_PID" 2>/dev/null || true; exit 1; }
 
 node "$PIWEB_DIR/dist/server/index.js" &

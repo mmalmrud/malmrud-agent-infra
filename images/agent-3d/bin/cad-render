@@ -1,0 +1,169 @@
+#!/opt/cad/bin/python3
+"""Render a model to PNG: isometric, top, front and right views in one image."""
+
+import argparse
+import contextlib
+import math
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, "/usr/local/lib/cad3d")
+from cadlib import CadError, load_mesh, run_cli  # noqa: E402
+
+EPILOG = """
+Default output: <file without suffix>.png. Views: front looks along +Y, right looks along -X,
+top looks down -Z (+Y is up in the image). Z is up in the model.
+--section x cuts the model and keeps the lower half, showing the inside, e.g. --section x or --section z=12.5
+"""
+
+# name, direction from the model to the camera, image up vector
+VIEWS = [
+    ("isometric", (1.0, -1.0, 0.8), (0, 0, 1)),
+    ("top", (0, 0, 1), (0, 1, 0)),
+    ("front", (0, -1, 0), (0, 0, 1)),
+    ("right", (1, 0, 0), (0, 0, 1)),
+]
+SECTION_DIRS = {
+    "x": ("section", (1.0, -0.35, 0.3), (0, 0, 1)),
+    "y": ("section", (0.35, 1.0, 0.3), (0, 0, 1)),
+    "z": ("section", (0.35, -0.5, 1.0), (0, 0, 1)),
+}
+FOV = 5.0  # degrees; a long lens is practically a parallel projection
+
+
+@contextlib.contextmanager
+def quiet_stdout():
+    sys.stdout.flush()
+    saved = os.dup(1)
+    with open(os.devnull, "w") as null:
+        os.dup2(null.fileno(), 1)
+        try:
+            yield
+        finally:
+            os.dup2(saved, 1)
+            os.close(saved)
+
+
+def section(mesh, spec):
+    """Keep the part of the mesh below the cutting plane (capped)."""
+    import manifold3d
+    import numpy as np
+    import trimesh
+
+    axis, _, value = spec.partition("=")
+    if axis not in "xyz" or len(axis) != 1:
+        raise CadError(f"--section must be x, y or z, optionally =position (got '{spec}')")
+    i = "xyz".index(axis)
+    try:
+        pos = float(value) if value else float(mesh.bounds[:, i].mean())
+    except ValueError:
+        raise CadError(f"--section position is not a number: '{value}'")
+    if not mesh.bounds[0][i] < pos < mesh.bounds[1][i]:
+        raise CadError(f"--section {axis}={pos:g} is outside the model "
+                       f"({mesh.bounds[0][i]:.2f} to {mesh.bounds[1][i]:.2f})")
+    broken = not mesh.is_watertight
+    if not broken:
+        solid = manifold3d.Manifold(manifold3d.Mesh(
+            vert_properties=np.array(mesh.vertices, dtype=np.float32),
+            tri_verts=np.array(mesh.faces, dtype=np.uint32)))
+        broken = solid.is_empty()
+    if broken:
+        raise CadError("cannot section a mesh that is not watertight; run cad-check")
+    normal = [0.0, 0.0, 0.0]
+    normal[i] = -1.0
+    cut = solid.trim_by_plane(normal, -pos).to_mesh()
+    return trimesh.Trimesh(vertices=cut.vert_properties[:, :3], faces=cut.tri_verts), f"section {axis}={pos:.2f}"
+
+
+def render(stl, direction, up, size):
+    import f3d
+    import numpy as np
+    from PIL import Image
+
+    engine = f3d.Engine.create_osmesa()
+    engine.options.update({
+        "scene.up_direction": "+Z",
+        "ui.loader_progress": False,
+        "render.background.color": [1.0, 1.0, 1.0],
+        "render.effect.antialiasing.mode": "fxaa",
+    })
+    with quiet_stdout():  # f3d prints a progress bar while loading
+        engine.scene.add(str(stl))
+    engine.window.size = size, size
+    camera = engine.window.camera
+    d = np.array(direction, float)
+    camera.focal_point = (0.0, 0.0, 0.0)
+    camera.position = tuple(d / np.linalg.norm(d) * 1000.0)
+    camera.view_up = tuple(float(v) for v in up)
+    camera.reset_to_bounds(0.9)
+    # reset_to_bounds() fits with its own wide lens: switch to the long lens and move back to match.
+    focal = np.array(camera.focal_point)
+    scale = math.tan(math.radians(camera.view_angle / 2)) / math.tan(math.radians(FOV / 2))
+    position = focal + (np.array(camera.position) - focal) * scale
+    camera.view_angle = FOV
+    camera.position = tuple(float(v) for v in position)
+    with tempfile.NamedTemporaryFile(suffix=".png") as tmp:
+        engine.window.render_to_image().save(tmp.name)
+        return Image.open(tmp.name).convert("RGB")
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="cad-render", description=__doc__, epilog=EPILOG,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("file", help=".stl .3mf .obj .ply .step .scad")
+    ap.add_argument("out", nargs="?", help="output PNG (default: <file>.png)")
+    ap.add_argument("--section", help="cut through x, y or z (middle) or e.g. x=12.5, and show the inside")
+    ap.add_argument("--size", type=int, default=600, help="pixels per view (default 600)")
+    ap.add_argument("--separate", action="store_true", help="write one PNG per view: <out>-top.png etc.")
+    args = ap.parse_args()
+    if not 100 <= args.size <= 4000:
+        raise CadError("--size must be between 100 and 4000")
+    out = Path(args.out) if args.out else Path(args.file).with_suffix(".png")
+    if out.suffix.lower() != ".png":
+        raise CadError(f"output must end in .png: {out}")
+
+    import f3d
+    from PIL import Image, ImageDraw, ImageFont
+
+    f3d.Engine.autoload_plugins()
+    mesh = load_mesh(args.file)
+    size_mm = "%.2f x %.2f x %.2f mm (X x Y x Z)" % tuple(mesh.extents)
+    views = VIEWS
+    note = ""
+    if args.section:
+        mesh, note = section(mesh, args.section)
+        views = [SECTION_DIRS[args.section[0]]] + VIEWS[1:]
+    font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", max(12, args.size // 32))
+
+    images = []
+    with tempfile.TemporaryDirectory() as tmp:
+        stl = Path(tmp) / "model.stl"
+        mesh.export(str(stl))
+        for name, direction, up in views:
+            image = render(stl, direction, up, args.size)
+            draw = ImageDraw.Draw(image)
+            draw.text((10, 8), name, fill=(0, 0, 0), font=font)
+            draw.rectangle([0, 0, args.size - 1, args.size - 1], outline=(180, 180, 180))
+            images.append((name, image))
+
+    out.parent.mkdir(parents=True, exist_ok=True)
+    if args.separate:
+        for name, image in images:
+            target = out.with_name(f"{out.stem}-{name}.png")
+            image.save(target)
+            print(f"wrote {target}")
+        return 0
+    bar = args.size // 16
+    sheet = Image.new("RGB", (2 * args.size, 2 * args.size + bar), "white")
+    for index, (_, image) in enumerate(images):
+        sheet.paste(image, ((index % 2) * args.size, (index // 2) * args.size))
+    caption = f"{Path(args.file).name}   {size_mm}   {note}"
+    ImageDraw.Draw(sheet).text((10, 2 * args.size + bar // 6), caption, fill=(0, 0, 0), font=font)
+    sheet.save(out)
+    print(f"wrote {out} ({size_mm})")
+    return 0
+
+
+run_cli("cad-render", main)

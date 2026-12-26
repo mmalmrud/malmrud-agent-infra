@@ -6,6 +6,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 have_docker || die "docker is required"
 cd "$ROOT"
+pin_tag force
 info "building piweb/base:$PIWEB_TAG"
 docker build -t "piweb/base:$PIWEB_TAG" --build-arg "BASE_TAG=$PIWEB_TAG" images/base
 

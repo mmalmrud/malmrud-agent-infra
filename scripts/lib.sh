@@ -13,6 +13,16 @@ export AGENTS_ROOT PIWEB_TAG
 # Env var name inside secrets/<name>.env (may be renamed later).
 export API_KEY_VAR="ANTHROPIC_API_KEY"
 
+# Pin PIWEB_TAG for plain `docker compose` use: write .env (compose reads it) unless
+# $1 = force or it has no PIWEB_TAG yet. An exported PIWEB_TAG still overrides at runtime.
+pin_tag() {
+  local envf="$ROOT/.env"
+  if [[ "${1:-}" == force ]] || ! grep -qs '^PIWEB_TAG=' "$envf"; then
+    { grep -vs '^PIWEB_TAG=' "$envf" || true; echo "PIWEB_TAG=$PIWEB_TAG"; } > "$envf.tmp"
+    mv "$envf.tmp" "$envf"
+  fi
+}
+
 die()  { echo "error: $*" >&2; exit 1; }
 warn() { echo "warning: $*" >&2; }
 info() { echo "$*"; }

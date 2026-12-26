@@ -36,7 +36,7 @@ fi
 if have_docker; then
   (cd "$ROOT" && docker compose rm -sf "piweb-$name") || warn "docker compose rm failed"
 else
-  warn "docker not available; skipping container removal"
+  warn "docker not available: container piweb-$name was NOT removed; stop it by hand and remove network net-$name"
 fi
 
 NAME="$name" yq -i 'del(.agents[] | select(.name == strenv(NAME)))' "$AGENTS_YAML"

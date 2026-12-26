@@ -55,12 +55,17 @@ mkdir -p "${dirs[@]}"
 chown 1000:1000 "${dirs[@]}" 2>/dev/null \
   || warn "could not chown $AGENTS_ROOT/$name to 1000:1000 (run as root / with sudo)"
 
-# Register in agents.yaml.
+# Register in agents.yaml; restore it if anything below fails.
+yaml_backup="$(mktemp)"
+cp "$AGENTS_YAML" "$yaml_backup"
+ok=0
+trap '[[ $ok -eq 1 ]] || cp "$yaml_backup" "$AGENTS_YAML"; rm -f "$yaml_backup"' EXIT
 NAME="$name" TYPE="$type" SUBNET="$subnet" IP="$ip" MEM="$mem" CPUS="$cpus" yq -i \
   '.agents += [{"name": strenv(NAME), "type": strenv(TYPE), "subnet": strenv(SUBNET), "ip": strenv(IP), "mem_limit": strenv(MEM), "cpus": env(CPUS), "lan_grants": []}]' \
   "$AGENTS_YAML"
 
 "$ROOT/scripts/gen-compose"
+ok=1
 
 if [[ $no_up -eq 0 ]]; then
   have_docker || die "docker compose not available (use --no-up)"

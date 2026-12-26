@@ -1,0 +1,24 @@
+# Next task (in progress): base image v1 plus the first two agents
+
+The user asked for this on 2026-12-26. On resume, the lead continues from here.
+
+## Request
+1. **Base agent image.** Identify the common dependencies for all agents and put them in `images/base`.
+2. **General workflow in the base instructions** (`images/base/AGENTS.md`), inherited by every agent. It must not assume any implementation, model or purpose:
+   - An **orchestrator** chats with the user and delegates non-trivial tasks to sub-agents.
+   - Sub-agents work in **pairs**: an implementer (doer or executor) and a reviewer.
+   - The orchestrator is the **quality gate**. It reads the reviewer's report and decides whether the result is good enough to merge or keep.
+3. **Coder agent**: type `images/agent-coder`.
+4. **3D modelling agent**: type `images/agent-3d`, code-CAD for 3D printing. Toolchain: build123d/CadQuery and OpenSCAD, exporting STL/STEP/3MF, with headless renders for review.
+5. **Try them out** by building and running both on this PC.
+6. **Usage limit.** If a usage limit gets close (around 90%), set a timer to continue the work 2 minutes after the limit resets.
+
+## User's answers
+- 3D: code-CAD for printing, not Blender.
+- Docker: the user re-logged in, but this Claude process still has the old groups. Restart Claude Code from a new terminal.
+- Live test: health checks only, no model calls and no API key. Check the build, start, healthcheck, gateway reachability and that the tools are present.
+
+## Constraints
+- This PC has 4 CPUs and about 7 GB RAM. Run at most 1–2 pairs, and never run docker builds in parallel.
+- Research first: does pi support sub-agents? Check its extensions, a subagent example, or the SDK. The workflow text must be achievable in pi.
+- Per the global CLAUDE.md, use implementer/reviewer pairs. The ownership map goes in `.claude/team-brief.md`.

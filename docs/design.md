@@ -9,7 +9,7 @@ start.sh without supervision, and the danger of `down -v`. The repo `malmrud-age
 Decisions from the Q&A:
 - **Threat model: mostly trusted, hygiene.** Hardening should be cheap defaults, not a fortress.
 - **Unit: one long-lived container per project.** Many pi chats inside one container is fine.
-- **Model auth: an API key per container**, injected from a secrets env file.
+- **Model auth:** one credential for the fleet, held by `llm-proxy`, never by an agent (v2, below; v1 used a key per container).
 - **Files: the workspace bind mount is the source of truth**, not git. Some agents do non-code work (3D modelling, chat),
   so `/srv/agents/<name>/` holds everything. Git is optional per agent type.
 - **Blast radius:** a compromised agent may damage only its own project files and the hosts it has been granted.
@@ -19,10 +19,10 @@ Decisions from the Q&A:
 - **Docker in agents: not yet.** Leave room for a Sysbox runtime later; never mount docker.sock.
 
 ## Key design corrections to the sketch
-1. **Per-agent network.** Each agent gets network `net-<name>`, which only that agent and the gateway join. Agents can't reach each other.
+1. **Per-agent network.** Each agent gets network `net-<name>`, which only that agent, the gateway and `llm-proxy` join. Agents can't reach each other.
    Give each agent a static IP on its network, so firewall rules can target it.
-2. **Mandatory bearer token per agent**, generated at creation and stored in `secrets/<name>.env` (gitignored). The gateway
-   also gets auth. Its port stays on 127.0.0.1 or the Tailscale interface, and no model keys go on the gateway.
+2. **pi-web has no auth of its own,** so agents publish no ports and the gateway sits behind the `gateway-auth` login (v2, below).
+   No model credential goes on the gateway.
 3. **Non-root `agent` user (uid 1000)** in the base image, matching the bind-mount owner. Also `init: true`,
    `no-new-privileges`, `pids_limit`, `mem_limit`, and `cpus`. Not `cap_drop ALL`, which would be overkill for hygiene and breaks some tools.
 4. **Supervised start.sh.** Run sessiond and the server, use `wait -n` to exit if either dies, and add a HEALTHCHECK on `/` or the API.
@@ -35,10 +35,10 @@ Decisions from the Q&A:
 ## Blast-radius containment (compromised agent → only its own files and granted hosts)
 - **Only its own data is mounted:** `/srv/agents/<name>/{workspace,config}`. No shared volumes, no docker.sock, and no host paths beyond that.
 - **Agents can't call the gateway.** Connections go one way, gateway → agent. A DOCKER-USER rule drops new connections from agent IPs
-  to the gateway's IP and allows only established and related traffic. Without this rule, an agent could reach the gateway, and the gateway holds every token and has a shell.
+  to the gateway's IP and allows only established and related traffic. Without this rule, an agent could reach the gateway, and the gateway drives every agent and has a shell.
 - **The agent can't touch its backups.** Backups are pulled from the VM host, using restic or PBS to a target the agents have no route to.
   They are versioned, so a compromised agent that deletes its workspace loses nothing older than the last snapshot.
-- **Scoped credentials only:** a per-container model API key (revocable on its own), and git deploy keys per repo rather than account-wide PATs.
+- **Scoped credentials only:** no model credential in the agent (see `llm-proxy`), and git deploy keys per repo rather than account-wide PATs.
 - **Non-root plus `no-new-privileges`** as defaults. A container escape is still outside this threat model, and the VM remains the outer boundary.
 - **Redeploy:** `remove-agent` + `new-agent` + restoring `/srv/agents/<name>` from backup gives a clean container with the project's data.
 
@@ -98,7 +98,7 @@ Decisions from the Q&A:
 - The base image gets it through a named build context (`--build-context piconfig=config/pi`) and bakes it into `/opt/piweb/pi/`.
 - Agent types override it by shipping `images/agent-<type>/pi/*.json`, baked into `/opt/piweb/pi.type/`.
 - At every container start, start.sh deep-merges base, then type, then the existing runtime file in `$PI_CODING_AGENT_DIR` with jq. Keys defined in the repo always win, and other runtime state is kept. A rebuild plus a recreate rolls out a change.
-- Secrets never go in these files. API keys stay in `secrets/<name>.env`, referenced by env var name.
+- Secrets never go in these files. The model credential stays in `secrets/llm-proxy.env`.
 
 ## Agent-proposed changes (PR workflow)
 Agents can propose changes to their own harness. They can never merge or deploy one.

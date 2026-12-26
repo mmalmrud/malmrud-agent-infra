@@ -92,3 +92,10 @@ Decisions from the Q&A:
 - `/workspace/.agent/ssh.pub` exists, and asking the agent "what's your ssh key" returns it.
 - Kill sessiond → the container restarts and the healthcheck reports unhealthy in the meantime.
 - Reboot the VM → the containers come up, the firewall rules are re-applied, and the gateway shows all machines reachable.
+
+## Model/provider config (single source)
+- Pi's model and provider config lives in the repo at `config/pi/` (pi's own `settings.json` / `models.json` formats). It is the only place to edit fleet-wide model choices.
+- The base image gets it through a named build context (`--build-context piconfig=config/pi`) and bakes it into `/opt/piweb/pi/`.
+- Agent types override it by shipping `images/agent-<type>/pi/*.json`, baked into `/opt/piweb/pi.type/`.
+- At every container start, start.sh deep-merges base, then type, then the existing runtime file in `$PI_CODING_AGENT_DIR` with jq. Keys defined in the repo always win, and other runtime state is kept. A rebuild plus a recreate rolls out a change.
+- Secrets never go in these files. API keys stay in `secrets/<name>.env`, referenced by env var name.

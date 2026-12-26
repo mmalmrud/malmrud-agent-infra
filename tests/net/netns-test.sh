@@ -21,12 +21,15 @@ nsx() { nsenter -t "$1" -n "${@:2}"; }
 ip addr add 172.30.1.1/24 dev ra; ip addr add 10.99.0.1/24 dev rg; ip addr add 10.98.0.1/24 dev rw
 for d in ra rg rw lo; do ip link set $d up; done
 ip route add 172.30.1.2/32 dev rg; ip addr add 172.30.1.1/32 dev rg 2>/dev/null || true
+ip route add 172.30.1.3/32 dev rg   # llm-proxy (shares the gateway namespace here)
 echo 1 > /proc/sys/net/ipv4/ip_forward
 # agent
 nsx "$A" ip addr add 172.30.1.10/24 dev va; nsx "$A" ip link set va up; nsx "$A" ip link set lo up
 nsx "$A" ip route add default via 172.30.1.1; nsx "$A" ip route add 172.30.1.2/32 via 172.30.1.1 dev va
+nsx "$A" ip route add 172.30.1.3/32 via 172.30.1.1 dev va
 # gateway at .2
 nsx "$G" ip addr add 172.30.1.2/32 dev vg; nsx "$G" ip link set vg up; nsx "$G" ip link set lo up
+nsx "$G" ip addr add 172.30.1.3/32 dev vg
 nsx "$G" ip route add 172.30.1.1/32 dev vg; nsx "$G" ip route add 172.30.1.0/24 via 172.30.1.1
 # world: LAN host, tailscale host, internet host
 nsx "$W" ip link set vw up; nsx "$W" ip link set lo up
@@ -59,7 +62,7 @@ s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); s.bind
 while True:
     c,_=s.accept(); c.close()" "$2" "$3" & }
 listen "$W" 192.168.1.50 22; listen "$W" 192.168.1.60 22; listen "$W" 100.100.1.1 22; listen "$W" 8.8.8.8 443
-listen "$G" 172.30.1.2 8504; listen "$A" 172.30.1.10 8504
+listen "$G" 172.30.1.3 8080; listen "$G" 172.30.1.3 8504; listen "$G" 172.30.1.2 8504; listen "$A" 172.30.1.10 8504
 sleep 1
 expect() { # desc want(0/1) cmd...
   local d=$1 want=$2; shift 2
@@ -87,4 +90,6 @@ expect "agent -> granted LAN 192.168.1.50:22"    0 tcp "$A" 192.168.1.50 22
 expect "agent -> ungranted LAN 192.168.1.60:22"  1 tcp "$A" 192.168.1.60 22
 expect "agent -> tailscale 100.100.1.1"          1 tcp "$A" 100.100.1.1 22
 expect "agent -> internet 8.8.8.8:443"           0 tcp "$A" 8.8.8.8 443
+expect "agent -> llm-proxy .3:8080 allowed"      0 tcp "$A" 172.30.1.3 8080
+expect "agent -> llm-proxy .3 other port blocked" 1 tcp "$A" 172.30.1.3 8504
 echo "pass=$pass fail=$fail"; [[ $fail -eq 0 ]]

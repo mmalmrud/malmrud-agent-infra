@@ -16,6 +16,32 @@ GATEWAY_NET_IP="172.30.0.2"
 GATEWAY_DATA_DIR="_gateway"   # host: $AGENTS_ROOT/_gateway/data
 HEALTHCHECK_URL="http://127.0.0.1:$AGENT_PORT/api/pi-web/runtime"
 
+# <llm-proxy>
+# Credential proxy: the only holder of the real Anthropic credential (secrets/llm-proxy.env).
+LLM_PROXY_PORT=8080   # keep in sync with images/llm-proxy and scripts/firewall-apply
+LLM_PROXY_URL="http://llm-proxy:$LLM_PROXY_PORT"
+llm_env_file="$SECRETS_DIR/llm-proxy.env"
+# pi picks its request style from the credential's shape, so the placeholder follows the
+# proxy's mode. Only the variable names are checked; no value is read out.
+llm_var=ANTHROPIC_OAUTH_TOKEN llm_placeholder="sk-ant-oat01-piweb-placeholder"
+llm_blank=ANTHROPIC_API_KEY
+if grep -qs '^ANTHROPIC_API_KEY=.' "$llm_env_file" && ! grep -qs '^ANTHROPIC_OAUTH_TOKEN=.' "$llm_env_file"; then
+  llm_var=ANTHROPIC_API_KEY llm_placeholder="sk-ant-api03-piweb-placeholder"
+  llm_blank=ANTHROPIC_OAUTH_TOKEN
+fi
+grep -qsE '^ANTHROPIC_(OAUTH_TOKEN|API_KEY)=.' "$llm_env_file" \
+  || warn "no credential in secrets/llm-proxy.env; agents cannot reach the model until it is set (see README)"
+# environment beats env_file, so these also mask a credential still left in secrets/<name>.env.
+llm_agent_env="      ANTHROPIC_BASE_URL: \"$LLM_PROXY_URL\"
+      $llm_var: \"$llm_placeholder\"
+      $llm_blank: \"\"
+      ANTHROPIC_AUTH_TOKEN: \"\""
+# pi has no base-URL env var, so a mounted models.json (base layer) carries it.
+[[ ! -f "$ROOT/config/pi/models.json" ]] \
+  || die "config/pi/models.json would be hidden by images/llm-proxy/pi-models.json; merge them first"
+llm_nets=""
+# </llm-proxy>
+
 out="${1:-$COMPOSE_FILE}"
 [[ -f "$AGENTS_YAML" ]] || die "$AGENTS_YAML not found"
 
@@ -69,6 +95,7 @@ common() {
 ${2:+      AGENT_NAME: \"$2\"
       AGENT_TYPE: \"$3\"
       INFRA_REPO: \"$INFRA_REPO\"
+}${2:+$llm_agent_env
 }    healthcheck:
       test: ["CMD", "curl", "-fsS", "$HEALTHCHECK_URL"]
       interval: 30s
@@ -144,6 +171,14 @@ while IFS=$'\t' read -r name type subnet ip mem cpus; do
   [[ ! -f "$GH_PEM" ]] || extra_vols="      - ./secrets/github-app.pem:/run/secrets/github-app.pem:ro
 "
 
+  # <llm-proxy>
+  extra_vols+="      - ./images/llm-proxy/pi-models.json:/opt/piweb/pi/models.json:ro
+"
+  llm_nets+="      net-$name:
+        ipv4_address: $prefix.3
+"
+  # </llm-proxy>
+
   nets_block+="      net-$name:
         ipv4_address: $prefix.2
 "
@@ -195,6 +230,32 @@ HDR
   login_service
   # </login>
   printf '%s' "$svc_block"
+  # <llm-proxy>
+  cat <<EOP
+
+  # Credential proxy: swaps the agents' placeholder for the real credential. No published port.
+  llm-proxy:
+    image: piweb/llm-proxy:\${PIWEB_TAG}
+    build: ./images/llm-proxy
+    pull_policy: build
+    container_name: piweb-llm-proxy
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 64
+    mem_limit: 128m
+    env_file:
+      - path: secrets/llm-proxy.env
+        required: false
+    networks:
+      net-gateway:
+        ipv4_address: ${GATEWAY_NET_SUBNET%.0/24}.3
+EOP
+  printf '%s' "$llm_nets"
+  # </llm-proxy>
   echo
   echo "networks:"
   echo "  net-gateway:"

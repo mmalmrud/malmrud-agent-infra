@@ -13,20 +13,25 @@ values accept $NAME / ${NAME} env interpolation or a literal), configuration.md
 
 ## Files
 - `settings.json`: pi settings. Keys used: `defaultProvider`, `defaultModel`,
-  `defaultThinkingLevel`. Current Claude ids: `claude-opus-5-5`,
-  `claude-sonnet-5-5`, `claude-haiku-5-5`.
+  `defaultThinkingLevel`. Any provider pi supports works; shipped is `anthropic`
+  with a Claude model (`claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`).
+  Another example: `"defaultProvider": "openrouter"` with an OpenRouter model id.
+- `models.json` (optional): custom providers and models, such as a local server.
+  `scripts/gen-compose` merges it with the credential proxy's routes (the proxy's
+  `baseUrl` wins) and mounts the result into each agent.
 
-Any `*.json` file placed here is merged into each agent's pi dir, except that
-`models.json` must not be added: `scripts/gen-compose` mounts
-`images/llm-proxy/pi-models.json` (which points Anthropic at the credential
-proxy) over it and refuses to run if this directory has one. To add a provider,
-merge it into that file.
+A provider must also have its credential in `secrets/llm-proxy.env` and an entry
+in [config/llm-proxy/providers.conf](../llm-proxy/providers.conf); see
+[images/llm-proxy/README.md](../../images/llm-proxy/README.md). `gen-compose` warns
+when a default provider (here or in a type or agent override) has none.
+
+Any other `*.json` file placed here is merged into each agent's pi dir.
 
 ## Override rules
 On every container start, start.sh deep-merges (jq `*`) into
 `$PI_CODING_AGENT_DIR/<file>.json`, lowest to highest priority:
 1. existing runtime file (keys set from inside pi survive if not defined below),
-2. this directory (base image),
+2. this directory (base image; `models.json` comes from the mount described above),
 3. the agent type's `images/agent-<type>/pi/<file>.json` (optional, baked into
    `/opt/piweb/pi.type/`).
 
@@ -40,14 +45,12 @@ Edit, then `scripts/build` and recreate the agents (restart alone does not pick
 up a new image).
 
 ## Credentials: none here
-These files are committed. The real model credential
-(`ANTHROPIC_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`) lives only in
-`secrets/llm-proxy.env` and is held by the `llm-proxy` service. Agents get a
-non-secret placeholder, which the proxy swaps for the real credential. Never put
-the model credential in `secrets/<name>.env`, and never run `/login` in an
-agent. Keys for other providers may go in `secrets/<name>.env` (readable by that
-agent) and are referenced by env var name only. See
-[images/llm-proxy/README.md](../../images/llm-proxy/README.md).
+These files are committed. The real model credentials live only in
+`secrets/llm-proxy.env` and are held by the `llm-proxy` service. Agents get
+non-secret placeholders, which the proxy swaps for the real ones. Never put a
+model credential in `secrets/<name>.env`, and never run `/login` in an agent.
+Providers that cannot be proxied, and the risk of giving one agent its own
+credential: [images/llm-proxy/README.md](../../images/llm-proxy/README.md).
 
 ## Failure behaviour
 A runtime file that is not a JSON object is moved to `<file>.json.bak` and rebuilt from the repo

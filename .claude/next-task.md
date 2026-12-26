@@ -47,3 +47,4 @@ The user asked for this on 2026-12-26. On resume, the lead continues from here.
   - rebuild agent-coder on the new base and drop its duplicate uv/apt packages and its git-config recipe in AGENTS.type.md (the what-not-how rule);
   - `scripts/build`'s generated overlay Dockerfile should also copy `skills/` to `/opt/piweb/skills.agent/`;
   - run the full suite, then give the user the final report.
+- UPDATE: impl-3d committed 719749e on pair/3d, built and self-tested at 3.22 GB. It is NOT yet approved: rev-3d is reviewing it. On resume, get rev-3d's verdict, then merge. Renders are in .claude/worktrees/agent-af3d050a5b89e4dfb/images/agent-3d/TESTING/.

@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Usage: list-agents [--json]
+# Table of agents from agents.yaml plus container status from `docker ps` (or "unknown" when
+# the docker daemon is not reachable). Works without docker.
+set -euo pipefail
+# shellcheck source-path=SCRIPTDIR source=lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+json=0
+case "${1:-}" in
+  "") ;;
+  --json) json=1 ;;
+  *) echo "usage: $0 [--json]" >&2; exit 2 ;;
+esac
+
+require_yq
+[[ -f "$AGENTS_YAML" ]] || die "$AGENTS_YAML not found"
+
+# name<TAB>status for every container, if the daemon answers.
+declare -A status=()
+docker_ok=0
+if command -v docker >/dev/null 2>&1 \
+   && ps_out="$(timeout 10 docker ps -a --format '{{.Names}}'$'\t''{{.Status}}' 2>/dev/null)"; then
+  docker_ok=1
+  while IFS=$'\t' read -r n s; do
+    [[ -z "$n" ]] || status["$n"]="$s"
+  done <<< "$ps_out"
+fi
+
+rows=()
+while IFS=$'\t' read -r name type ip mem cpus grants; do
+  [[ -n "$name" ]] || continue
+  image="$type"
+  [[ ! -d "$ROOT/agents/$name" ]] || image="overlay-$name"
+  if [[ $docker_ok -eq 0 ]]; then st="unknown"
+  else st="${status["piweb-$name"]:-not created}"; fi
+  rows+=("$name"$'\t'"$type"$'\t'"$image"$'\t'"$ip"$'\t'"$mem"$'\t'"$cpus"$'\t'"$grants"$'\t'"$st")
+done < <(yq -r '.agents[] | [.name, .type, .ip, .mem_limit, .cpus, ((.lan_grants // []) | length)] | @tsv' "$AGENTS_YAML")
+
+if [[ $json -eq 1 ]]; then
+  printf '%s\n' "${rows[@]}" | jq -R -s '
+    split("\n") | map(select(length > 0) | split("\t")
+      | {name: .[0], type: .[1], image: .[2], ip: .[3], mem: .[4], cpus: (.[5] | tonumber? // .[5]),
+         lan_grants: (.[6] | tonumber), status: .[7]})'
+  exit 0
+fi
+
+{
+  printf 'NAME\tTYPE\tIMAGE\tIP\tMEM\tCPUS\tGRANTS\tSTATUS\n'
+  [[ ${#rows[@]} -eq 0 ]] || printf '%s\n' "${rows[@]}"
+} | column -t -s $'\t'

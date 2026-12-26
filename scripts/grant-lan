@@ -26,7 +26,7 @@ echo
 echo "Granted: $agent -> $ip:$port (tcp) ${note:+($note)}"
 if [[ -r $pub ]]; then
   echo "Add this line to authorized_keys on $ip:"
-  echo "from=\"${vm_ip:-<VM IP>}\" $(cat "$pub") agent-$agent"
+  echo "from=\"${vm_ip:-<VM IP>}\" $(cut -d" " -f1,2 "$pub") agent-$agent"
 else
   echo "Pubkey not found at $pub (agent not started yet?)" >&2
 fi

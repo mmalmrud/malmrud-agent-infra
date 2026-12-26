@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Propose a change to your own harness as a pull request. Never pushes to main.
+#   piweb-propose start <topic>        clone/update the infra repo, create agent/$AGENT_NAME/<topic>
+#   piweb-propose submit "<title>" "<body>"   commit, scope-check, push, open the PR
+#   piweb-propose status               show the working branch and changes
+set -euo pipefail
+
+DIR="${PIWEB_INFRA_DIR:-/workspace/.infra}"
+: "${AGENT_NAME:?AGENT_NAME is not set}"
+
+die() { echo "piweb-propose: $*" >&2; exit 1; }
+
+repo_url() {
+  local r="${INFRA_REPO:-}"
+  [[ -n "$r" ]] || die "INFRA_REPO is not set"
+  if [[ "$r" == *://* || "$r" == *@*:* ]]; then printf '%s' "$r"; else printf 'https://github.com/%s.git' "${r%.git}"; fi
+}
+repo_slug() {
+  local r="${INFRA_REPO:-}"; r="${r%.git}"; r="${r#*github.com[/:]}"; printf '%s' "$r"
+}
+
+cmd_start() {
+  local topic="${1:-}"
+  [[ "$topic" =~ ^[a-z0-9][a-z0-9._-]*$ ]] || die "usage: piweb-propose start <topic>  (topic: lowercase letters, digits, - _ .)"
+  if [[ -d "$DIR/.git" ]]; then
+    git -C "$DIR" fetch origin main
+  else
+    git clone "$(repo_url)" "$DIR"
+  fi
+  git -C "$DIR" checkout -B "agent/$AGENT_NAME/$topic" origin/main
+  git -C "$DIR" config user.name "$AGENT_NAME (piweb agent)"
+  git -C "$DIR" config user.email "$AGENT_NAME@users.noreply.github.com"
+  echo "On branch agent/$AGENT_NAME/$topic in $DIR."
+  echo "Edit only images/agent-<type>/ and agents/$AGENT_NAME/, then: piweb-propose submit \"<title>\" \"<body>\""
+}
+
+cmd_status() { git -C "$DIR" status -sb; }
+
+cmd_submit() {
+  local title="${1:-}" body="${2:-}"
+  [[ -n "$title" ]] || die "usage: piweb-propose submit \"<title>\" \"<body>\""
+  [[ -d "$DIR/.git" ]] || die "no clone at $DIR; run: piweb-propose start <topic>"
+  local branch
+  branch="$(git -C "$DIR" symbolic-ref --short HEAD)" || die "detached HEAD; run piweb-propose start <topic>"
+  [[ "$branch" == "agent/$AGENT_NAME/"* ]] || die "branch '$branch' is not agent/$AGENT_NAME/*; refusing"
+
+  git -C "$DIR" add -A
+  if ! git -C "$DIR" diff --cached --quiet; then
+    git -C "$DIR" commit -q -m "$title" -m "$body"
+  fi
+  git -C "$DIR" fetch -q origin main
+  [[ -n "$(git -C "$DIR" rev-list origin/main.."$branch")" ]] || die "no changes to propose"
+
+  (cd "$DIR" && scripts/check-pr-scope origin/main "$branch" "" "${APP_SLUG:-malmrud-agents}[bot]") || die "scope check failed; move or revert the listed files"
+
+  local token
+  token="$(piweb-gh-token)"
+  git -C "$DIR" push origin "refs/heads/$branch:refs/heads/$branch"
+  GH_TOKEN="$token" gh pr create --repo "$(repo_slug)" --base main --head "$branch" \
+    --title "$title" --body "$body"
+}
+
+case "${1:-}" in
+  start) shift; cmd_start "$@" ;;
+  submit) shift; cmd_submit "$@" ;;
+  status) cmd_status ;;
+  *) die "usage: piweb-propose {start <topic>|submit \"<title>\" \"<body>\"|status}" ;;
+esac

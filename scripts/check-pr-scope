@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Usage: check-pr-scope <base> <head-branch> [head-ref] <author>
+# If <author> is the App bot ("${APP_SLUG:-malmrud-agents}[bot]"), the branch must be
+# agent/<name>/<topic> and may only change images/agent-<type>/** and agents/<name>/**,
+# where <name> is listed in agents.yaml on <base>. Any other non-empty author passes
+# (the owner's own work). An empty author fails closed.
+# head-ref (default: head-branch) is the git ref to diff; head-branch is used for the name only.
+# Pass "" as head-ref to use the default.
+set -euo pipefail
+
+usage="usage: check-pr-scope <base> <head-branch> [head-ref] <author>"
+base="${1:?$usage}"
+branch="${2:?$usage}"
+if (( $# >= 4 )); then ref="${3:-$branch}"; author="${4}"; else ref="$branch"; author="${3:-}"; fi
+bot="${APP_SLUG:-malmrud-agents}[bot]"
+
+if [[ -z "$author" ]]; then
+  echo "PR author unknown; failing closed" >&2
+  exit 1
+fi
+if [[ "$author" != "$bot" ]]; then
+  echo "author '$author' is not $bot: scope check not applicable"
+  exit 0
+fi
+
+if [[ "$branch" != agent/* ]]; then
+  echo "$bot may only use branches agent/<name>/<topic>, not '$branch'" >&2
+  exit 1
+fi
+if [[ ! "$branch" =~ ^agent/([a-z0-9][a-z0-9-]*)/[A-Za-z0-9._/-]+$ ]]; then
+  echo "branch '$branch' must look like agent/<name>/<topic>" >&2
+  exit 1
+fi
+name="${BASH_REMATCH[1]}"
+
+# Find <name>'s type in agents.yaml on base (no yq needed).
+type="$(git show "$base:agents.yaml" | awk -v n="$name" '
+  /^[[:space:]]*-[[:space:]]*name:/ { cur=$0; sub(/^.*name:[[:space:]]*/, "", cur); gsub(/["'\'' \r]/, "", cur); intype=(cur==n); found=found||intype; next }
+  intype && /^[[:space:]]+type:/ { t=$0; sub(/^.*type:[[:space:]]*/, "", t); sub(/[[:space:]]*#.*$/, "", t); gsub(/["'\'' \r]/, "", t); print t; exit }
+')" || { echo "cannot read agents.yaml on $base" >&2; exit 1; }
+if [[ -z "$type" ]]; then
+  echo "agent '$name' is not in agents.yaml on $base (or has no type)" >&2
+  exit 1
+fi
+
+# agents.yaml types may or may not already carry the "agent-" prefix.
+type_dir="images/agent-${type#agent-}/"
+overlay_dir="agents/$name/"
+
+bad=()
+while IFS= read -r f; do
+  [[ -n "$f" ]] || continue
+  case "$f" in
+    "$type_dir"*|"$overlay_dir"*) ;;
+    *) bad+=("$f") ;;
+  esac
+done < <(git diff --name-only --no-renames "$base...$ref")
+
+if (( ${#bad[@]} )); then
+  echo "files outside the allowed scope ($type_dir, $overlay_dir) for $branch:" >&2
+  printf '  %s\n' "${bad[@]}" >&2
+  exit 1
+fi
+echo "scope ok for $branch (type dir $type_dir, overlay $overlay_dir)"

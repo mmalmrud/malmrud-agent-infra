@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Mint (or reuse a cached) GitHub App installation token and print only the token.
+# Needs: GH_APP_ID, GH_APP_INSTALLATION_ID, and the App private key (PEM).
+# Env overrides: GH_APP_PEM (default /run/secrets/github-app.pem), GH_API_URL
+# (default https://api.github.com), PIWEB_TOKEN_CACHE (cache file).
+set -euo pipefail
+
+b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+
+# make_jwt <app_id> <pem_file> [now]  -> prints an RS256 JWT
+make_jwt() {
+  local app_id="$1" pem="$2" now="${3:-$(date +%s)}" header payload sig
+  header='{"alg":"RS256","typ":"JWT"}'
+  payload="$(jq -cn --argjson iat "$((now - 60))" --argjson exp "$((now + 540))" --arg iss "$app_id" \
+    '{iat:$iat,exp:$exp,iss:$iss}')"
+  local unsigned
+  unsigned="$(printf '%s' "$header" | b64url).$(printf '%s' "$payload" | b64url)"
+  sig="$(printf '%s' "$unsigned" | openssl dgst -sha256 -sign "$pem" | b64url)"
+  printf '%s.%s' "$unsigned" "$sig"
+}
+
+main() {
+  local pem="${GH_APP_PEM:-/run/secrets/github-app.pem}"
+  local api="${GH_API_URL:-https://api.github.com}"
+  [[ -r "$pem" ]] || { echo "piweb-gh-token: private key not readable: $pem (is secrets/github-app.pem mounted?)" >&2; exit 1; }
+  [[ -n "${GH_APP_ID:-}" ]] || { echo "piweb-gh-token: GH_APP_ID is not set (see secrets/github-app.env)" >&2; exit 1; }
+  [[ -n "${GH_APP_INSTALLATION_ID:-}" ]] || { echo "piweb-gh-token: GH_APP_INSTALLATION_ID is not set (see secrets/github-app.env)" >&2; exit 1; }
+
+  local cache="${PIWEB_TOKEN_CACHE:-${XDG_RUNTIME_DIR:-${HOME:-/tmp}/.cache}/piweb-gh-token-$(id -u)}"
+  mkdir -p "$(dirname "$cache")" 2>/dev/null || true
+  if [[ -r "$cache" ]]; then
+    local ctoken cexp
+    { read -r cexp; read -r ctoken; } < "$cache" || true
+    if [[ "${cexp:-}" =~ ^[0-9]+$ && -n "${ctoken:-}" ]] && (( cexp - 300 > $(date +%s) )); then
+      printf '%s\n' "$ctoken"; return 0
+    fi
+  fi
+
+  local jwt resp token expires exp_epoch
+  jwt="$(make_jwt "$GH_APP_ID" "$pem")"
+  resp="$(curl -fsS -X POST \
+    -H "Authorization: Bearer $jwt" \
+    -H "Accept: application/vnd.github+json" \
+    -H "X-GitHub-Api-Version: 2022-11-28" \
+    "$api/app/installations/$GH_APP_INSTALLATION_ID/access_tokens")" \
+    || { echo "piweb-gh-token: token request failed (check App id, installation id, key)" >&2; exit 1; }
+  token="$(jq -er '.token' <<<"$resp")" || { echo "piweb-gh-token: no token in response" >&2; exit 1; }
+  expires="$(jq -er '.expires_at' <<<"$resp")" || { echo "piweb-gh-token: no expires_at in response" >&2; exit 1; }
+  exp_epoch="$(date -d "$expires" +%s)"
+
+  ( umask 077; printf '%s\n%s\n' "$exp_epoch" "$token" > "$cache.$$" && mv "$cache.$$" "$cache" )
+  printf '%s\n' "$token"
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then main "$@"; fi

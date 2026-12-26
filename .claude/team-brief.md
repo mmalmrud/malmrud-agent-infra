@@ -82,3 +82,7 @@ Task: `.claude/next-task.md`. Docker works for user mikael, with no sudo needed.
 - **Base phase 2 adds** uv, python3-venv, fd, file, less, procps, zip/unzip and patch. agent-coder drops its duplicates in a follow-up.
 - **Sub-agents.** pi-web has built-in sub-sessions (research-v1 §A). AGENTS.md stays mechanism-agnostic (user directive), and skills may be concrete.
 - **Delegation mechanism (lead decision, v1):** use pi-web's built-in sub-sessions. Don't install community sub-agent plugins such as pi-subagents in v1: they are unaudited third-party code going into every agent, and they don't show their child sessions in the gateway UI. Revisit this if the built-in sub-sessions fall short in practice.
+- **User directive on the writing style of instructions and skills (applies to every AGENTS*.md and SKILL.md).** Say **what** to do, not **how**. Models work differently, so keep it general and brief:
+  - **Do write** goals, steps of a work loop, required checks and acceptance criteria, deliverables, constraints and pitfalls to avoid, and which tools and helpers exist, with one line each on what they're for.
+  - **Don't write** step-by-step command recipes, code snippets, specific API call sequences, or prescriptions on how to reason.
+  - For weaker models, clarity comes from explicit checklists and criteria, not from recipes.

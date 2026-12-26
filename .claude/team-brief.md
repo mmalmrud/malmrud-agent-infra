@@ -30,7 +30,7 @@ Read it in full before starting.
       lan_grants:             # managed by grant-lan / revoke-lan
         - {ip: 192.168.1.50, port: 22, note: "HA ssh"}
   ```
-- Networks: one bridge network per agent, `net-<name>`, with the subnet above. The gateway joins every one of them at `.2`. Agents get outbound internet through the bridge's NAT.
+- Networks: one bridge network per agent, `net-<name>`, with the subnet above. The gateway joins every one of them at `.2`, plus its own `net-gateway` (172.30.0.0/24, gateway at 172.30.0.2, no agents on it) so that it always has a network for its published port. Agents get outbound internet through the bridge's NAT.
 - Firewall chain: the net pair owns a custom iptables chain `PIWEB-FLEET`, jumped to from `DOCKER-USER`. Fleet scripts call `scripts/firewall-apply` after changing `agents.yaml`, and never edit iptables themselves.
 - Data root on the VM: `/srv/agents/<name>/{workspace,config}`. Agent uid/gid is 1000.
 - Secrets: `secrets/<name>.env` (gitignored). Never commit keys.

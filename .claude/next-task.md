@@ -48,3 +48,4 @@ The user asked for this on 2026-12-26. On resume, the lead continues from here.
   - `scripts/build`'s generated overlay Dockerfile should also copy `skills/` to `/opt/piweb/skills.agent/`;
   - run the full suite, then give the user the final report.
 - UPDATE: impl-3d committed 719749e on pair/3d, built and self-tested at 3.22 GB. It is NOT yet approved: rev-3d is reviewing it. On resume, get rev-3d's verdict, then merge. Renders are in .claude/worktrees/agent-af3d050a5b89e4dfb/images/agent-3d/TESTING/.
+- UPDATE: pair/3d (e73e9e3) is MERGED. On resume: rebuild agent-3d and agent-coder on the new base under the lock, rerun the health check, the 3d example end to end and the full suite, then do the remaining TODOs (coder cleanup, overlay skills in build) and give the final report. Shut down rev-3d.

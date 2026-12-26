@@ -86,3 +86,13 @@ Task: `.claude/next-task.md`. Docker works for user mikael, with no sudo needed.
   - **Do write** goals, steps of a work loop, required checks and acceptance criteria, deliverables, constraints and pitfalls to avoid, and which tools and helpers exist, with one line each on what they're for.
   - **Don't write** step-by-step command recipes, code snippets, specific API call sequences, or prescriptions on how to reason.
   - For weaker models, clarity comes from explicit checklists and criteria, not from recipes.
+
+## Phase v2: credential proxy and gateway login
+Design: `docs/design.md`, section "Credential proxy and gateway login (v2)". Two pairs run in parallel.
+| Pair | Owns |
+|---|---|
+| impl-llmproxy / rev-llmproxy | `images/llm-proxy/**`, `scripts/firewall-apply` (the proxy allow rule), `tests/llm-proxy-test.sh`, the `# <llm-proxy>` … `# </llm-proxy>` blocks in `scripts/gen-compose`, `scripts/new-agent` and `README.md` |
+| impl-login / rev-login | `images/gateway-auth/**`, `scripts/set-gateway-password` (new), `tests/gateway-auth-test.sh`, the `# <login>` … `# </login>` blocks in `scripts/gen-compose` and `README.md` |
+- **Shared files** (`scripts/gen-compose`, `README.md`): each pair edits only inside its own marked block. Add the block if it's missing (in README, use HTML comments `<!-- <login> -->`). The gateway service's `ports:` belongs to the login pair. The agent `environment:` entries for the proxy belong to the llm-proxy pair.
+- **Never touch the live `piweb-*` containers** or run `docker compose up` on the real project: a live test is running. Use `test-` containers, networks and images only, and builds under `flock /tmp/piweb-docker.lock`.
+- **Secrets:** never print or commit them. Tests use dummy values. A real upstream call through the proxy may use the token only by mounting the existing `secrets/coder.env` read-only into a `test-` proxy container. Never echo it.

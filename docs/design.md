@@ -145,3 +145,19 @@ If the overlay exists, `scripts/build` builds `piweb/overlay-<name>` (not `agent
   - LAN grants, reviewing and merging agent PRs, deploy, upgrades, and backup and restore.
 - New scripts it needs: `scripts/list-agents` and `scripts/update-agent`.
 - Written after the net, overlay and propose pairs merge, so the commands it shows match the code.
+
+## Credential proxy and gateway login (v2)
+**Credential proxy (`llm-proxy`).** The real model credential (an OAuth token or API key) never enters an agent container.
+- A proxy service holds it, from the gitignored `secrets/llm-proxy.env`.
+- It joins every agent network at `.3`. It publishes no port.
+- It forwards only to `api.anthropic.com` over TLS, replacing the placeholder credential that agents send with the real one.
+- Agents get a non-secret placeholder credential of the right shape, plus a base URL pointing at `http://llm-proxy:<port>`. The firewall allows each agent to reach `.3:<port>` and nothing else on the bridge.
+- It logs per agent, keyed by source IP: agent name, method, path and status, never headers or bodies.
+- If an agent is compromised, it can spend quota through the proxy while it runs, but it can't exfiltrate the credential.
+
+**Gateway login (`gateway-auth`).** A reverse proxy in front of the gateway, so the gateway no longer publishes a port.
+- The proxy publishes `${PIWEB_GATEWAY_BIND}`.
+- It requires a login (bcrypt password, stored hashed in the gitignored `secrets/gateway-auth.env`) for all HTTP and WebSocket traffic.
+- It serves TLS from its own internal CA, or plain HTTP behind Tailscale if configured.
+- It preserves `Host` and `Origin` exactly, because pi-web's Origin guard needs them.
+- pi-web's own hostname policy stays restricted.

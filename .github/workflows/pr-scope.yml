@@ -16,6 +16,7 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
           HEAD_REF: ${{ github.head_ref }}
+          APP_SLUG: ${{ vars.APP_SLUG || 'malmrud-agents' }}
           AUTHOR: ${{ github.event.pull_request.user.login }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         # Run the checker as it exists on the base branch, so a PR cannot weaken its own check.

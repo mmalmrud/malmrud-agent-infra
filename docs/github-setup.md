@@ -4,7 +4,7 @@ One-time setup so agents can propose changes by pull request, and nothing else. 
 
 ## 1. Create the GitHub App
 GitHub, Settings, Developer settings, GitHub Apps, New GitHub App.
-- Name: `malmrud-agents`. Homepage URL: the repo URL.
+- Name: `malmrud-agents`. The name (slug) must stay `malmrud-agents`: `pr-scope` identifies the App's PRs by the login `malmrud-agents[bot]`. If the slug differs (taken name, rename), set a repository variable `APP_SLUG` (Settings, Secrets and variables, Actions, Variables) to the real slug, or the App's PRs will pass unchecked. Homepage URL: the repo URL.
 - Webhook: **untick Active** (no webhook).
 - Repository permissions, and nothing else:
   - Contents: Read and write

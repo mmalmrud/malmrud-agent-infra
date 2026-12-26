@@ -270,6 +270,27 @@ It also prints any outstanding LAN grants. Clean up by hand:
 
 To recreate from backup: `new-agent` with the same name, restore `/srv/agents/proj-foo` (keep uid/gid 1000), `sudo docker compose up -d piweb-proj-foo`.
 
+### Agent type: image generation (`agent-image`)
+
+Text to image and image to image (edit, variations, masked inpainting) with the `img` tool. The VM needs no GPU: the images come from the backends you enable, each through the credential proxy, and the chat model stays the fleet default. Cloud backends charge per image, and get the prompts and input images.
+
+```sh
+sudo scripts/build
+sudo scripts/new-agent art agent-image
+```
+
+| Backend | What you provide | Can do |
+|---|---|---|
+| `openai` | `OPENAI_API_KEY` | generate, edit, mask |
+| `google` (Gemini) | `GEMINI_API_KEY` | generate, edit |
+| `fal` | `FAL_KEY` | generate, edit, mask, seed |
+| `replicate` | `REPLICATE_API_TOKEN` | generate, edit, mask, seed |
+| `comfyui` | your own ComfyUI server on the LAN, started with `--listen`, with a checkpoint installed | generate, edit, mask, seed, negative prompt |
+
+Put the keys in `secrets/llm-proxy.env`; for ComfyUI, uncomment its line in `config/llm-proxy/providers.conf` and set the address. Then `sudo scripts/gen-compose && sudo docker compose up -d`. Every agent in the fleet can use an enabled backend, and ComfyUI needs no LAN grant. `sudo docker compose exec piweb-art img backends` shows the result.
+
+The default backend (`auto`: the first configured one that can do the job), size and models are in `images/agent-image/pi/img.json`; override them per agent in `agents/<name>/pi/img.json`, or with `IMG_BACKEND`, `IMG_MODEL` and `IMG_SIZE` in `secrets/<name>.env`. **[backends tested against stubs only, not the live APIs]**
+
 ## LAN access grants
 
 Agents cannot reach RFC1918 / link-local addresses by default. Grant one host and port at a time:

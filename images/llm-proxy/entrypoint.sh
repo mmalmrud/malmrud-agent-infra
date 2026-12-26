@@ -20,7 +20,7 @@ while read -r name upstream auth var paths rest || [ -n "$name" ]; do
   case "$name" in ''|'#'*|env|compat|placeholder) continue ;; esac
   [ -n "$paths" ] && [ -z "$rest" ] || die "provider table: line for '$name' needs 5 fields"
   case "$name" in *[!a-z0-9._-]*|.*) die "provider table: bad name '$name'" ;; esac
-  case "$auth" in bearer|x-api-key|x-goog-api-key|api-key|auto|none) ;; *) die "provider $name: unknown auth '$auth'" ;; esac
+  case "$auth" in bearer|key|x-api-key|x-goog-api-key|api-key|auto|none) ;; *) die "provider $name: unknown auth '$auth'" ;; esac
   printf '%s\n' "$upstream" | grep -Eqx 'https?://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9_./-]*)?' \
     || die "provider $name: bad upstream '$upstream'"
   scheme="${upstream%%://*}"
@@ -48,6 +48,7 @@ while read -r name upstream auth var paths rest || [ -n "$name" ]; do
   h_auth='""'; h_key='""'; h_goog='""'; h_apikey='""'
   case "$auth" in
     bearer)         h_auth="\"Bearer $cred\"" ;;
+    key)            h_auth="\"Key $cred\"" ;;
     x-api-key)      h_key="\"$cred\"" ;;
     x-goog-api-key) h_goog="\"$cred\"" ;;
     api-key)        h_apikey="\"$cred\"" ;;

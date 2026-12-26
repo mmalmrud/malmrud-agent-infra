@@ -47,6 +47,10 @@ Decisions from the Q&A:
 - Large binary files: put `/srv/agents` on a dedicated VM data disk, sized for 3D assets, and keep it in the backup set.
 - Open item: whether 3D work needs a GPU or a GUI (VNC or noVNC in the container, or GPU passthrough to the VM). Decide this when the first 3D agent type is designed.
 
+## Image agent
+
+`agent-image` produces images from text and from images. The VM has no GPU able to run image models, so generation is remote (OpenAI, Gemini, fal, Replicate) or on a ComfyUI server the user runs. Its `img` CLI reaches every backend only through the credential proxy, so the agent holds no image API key either; result files offered as public download links are fetched directly, without a credential. Backends are provider table entries (fal needed the auth style `key`), ComfyUI as a keyless entry the user enables. Defaults live in `img.json`, layered like the pi config. The chat model stays the fleet default, which can view the results.
+
 ## Shared base instructions
 - The base image ships a global instructions file for all agents (pi's global AGENTS.md, path to be verified): `images/base/AGENTS.md`.
   **Its contents are deferred.** Create a placeholder now. It will also hold the SSH-pubkey line below.

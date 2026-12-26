@@ -113,7 +113,7 @@ ok_if "firewall: allow precedes drops" test \
 # --- the image, against a stub that answers as the upstreams (TLS) and as a local server
 cd "$t"
 flock /tmp/piweb-docker.lock docker build -q -t "$p-img" "$here/images/llm-proxy" >/dev/null
-hosts=(api.anthropic.com api.openai.com openrouter.ai)
+hosts=(api.anthropic.com api.openai.com openrouter.ai fal.run)
 san="$(printf 'DNS:%s,' "${hosts[@]}")"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=stub" \
   -addext "subjectAltName=${san%,}" -keyout key.pem -out cert.pem 2>/dev/null
@@ -187,10 +187,13 @@ for mode in oauth api-key; do
 done
 
 start_proxy trust -e ANTHROPIC_OAUTH_TOKEN=sk-ant-oat01-dummy-real -e OPENAI_API_KEY=dummy-real-openai \
-  -e OPENROUTER_API_KEY=dummy-real-or
+  -e OPENROUTER_API_KEY=dummy-real-or -e FAL_KEY=dummy-id:dummy-real-fal
 post /openai/responses
 ok_if "openai: bearer replaced, rest dropped" eq "$(cred_headers)" "Bearer dummy-real-openai|none|none|none"
 ok_if "openai: upstream"       eq "$(field sni) $(field url)" "api.openai.com /v1/responses"
+post /fal/fal-ai/flux/dev
+ok_if "key auth: Key scheme, client credentials dropped" eq "$(cred_headers)" "Key dummy-id:dummy-real-fal|none|none|none"
+ok_if "key auth: upstream" eq "$(field sni) $(field url)" "fal.run /fal-ai/flux/dev"
 post /openrouter/chat/completions
 ok_if "openrouter: chat path"  eq "$(field sni) $(field url)" "openrouter.ai /api/v1/chat/completions"
 body="$(c -H 'Authorization: Bearer piweb-placeholder' "$URL/openrouter/models/user")"

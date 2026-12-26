@@ -6,6 +6,8 @@ description: Using pi-web sub-sessions for executor and reviewer sub-agents. Rea
 
 The roles, brief, task folder, pair loop and quality gate are in your global instructions. This covers what pi-web offers.
 
+If you have these tools, you can run a separate agent. Delegating under your global instructions needs no request from the user.
+
 ## Tools
 - `spawn_subsession`: start a tracked sub-agent from a prompt.
 - `yield_to_subsessions`: wait until a sub-agent goes idle or fails.
@@ -20,6 +22,7 @@ The roles, brief, task folder, pair loop and quality gate are in your global ins
 - Finished sub-sessions are archived.
 
 ## Pitfalls
+- Wait for a helper only after the request that starts it has returned. Waiting issued alongside the start can find nothing running yet.
 - "Idle" is not "done": judge from the output. You are also notified in the middle of a pair's loop. Don't poll.
 - Sub-sessions share your working directory and cannot spawn their own.
 - Spawning needs a working directory inside a registered pi-web project (`/workspace` is registered at first start).

@@ -14,8 +14,9 @@ description: Requirements for exported files and preview renders. Use when produ
 ## Acceptance
 - Curved surfaces look smooth at print size; mating surfaces are not visibly faceted.
 - Exported sizes match the model and the spec.
-- Every part has renders showing isometric, top, front and side views.
+- Every part has renders showing isometric, top, front and side views, and angled views of the other sides.
 - Internal features (cavities, grooves, snaps, blind holes) are also shown in a section.
+- Openings and cutouts are confirmed in an angled or section view.
 
 ## Looking at renders
 Open each image and check:
@@ -27,5 +28,7 @@ A render shows shape, not size or integrity. It does not replace the printabilit
 
 ## Pitfalls
 - Stale images after a source change.
+- Export, render and view are sequential: don't start one before the previous one has finished.
+- Head-on views hide depth: a pocket, a through hole and a raised area can look alike.
 - A part that is wrong only on a hidden side.
 - User-supplied meshes in other units (inches, metres) or with holes: check size and integrity first.

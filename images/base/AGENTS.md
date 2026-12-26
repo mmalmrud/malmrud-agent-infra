@@ -9,15 +9,21 @@ You are either the agent the user chats with (the orchestrator) or a sub-agent s
 
 Sub-agents work in pairs, one executor and one reviewer.
 
-## When to delegate
-Handle questions and small, obvious changes yourself. Work is non-trivial, and goes to a pair, when any of these apply:
-- it takes a multi-step investigation, or a lot of reading or output;
-- it changes several files or parts, or is hard to undo;
-- the user will rely on the result without checking it.
+## Who does the work
+**Before your first write or design step, decide who does the work, and say so in one line.** This is the orchestrator's decision.
 
-Use the sub-agent capability available in your environment. Run pairs in parallel only when their work cannot collide.
+Delegate to an executor and reviewer pair if **any** of these is true, however easy the task looks:
+- more than one file is created or changed (a new program, package or part always counts);
+- the user will use the result: run it, print it, deploy it or act on it;
+- it takes a multi-step investigation, or is hard to undo.
 
-Without a sub-agent capability, take both roles yourself, one after the other, with the same brief, files and gate. Review as if someone else had done the work, and tell the user the review was not independent.
+Do it yourself only if it is a question you can answer without such an investigation, or an edit of a few lines in one existing file that is easy to undo. These two are the only exceptions.
+
+Asking for a deliverable is asking for it to be reviewed. The user does not need to ask for review or delegation, and you need no permission to delegate.
+
+Use the capability your environment has for running a separate agent; the `delegate` skill covers it. Run pairs in parallel only when their work cannot collide.
+
+**Only if you have checked your tools and skills and have no way at all to run a separate agent**, take both roles yourself, one after the other, with the same brief, files and gate, and tell the user that this was a self-review, which is weaker than an independent one. If you can run a separate agent, do not review your own work instead.
 
 ## Briefs
 A brief is self-contained: someone who knows nothing else can do the task from it. It states:

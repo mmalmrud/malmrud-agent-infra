@@ -104,7 +104,7 @@ name: piweb
 services:
   # Gateway: joins every agent network at .2; the only service that publishes a port.
   gateway:
-    image: piweb/gateway:\${PIWEB_TAG}
+    image: piweb/base:\${PIWEB_TAG}
     container_name: piweb-gateway
 $(common)
     ports:

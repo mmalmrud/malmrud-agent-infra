@@ -134,6 +134,41 @@ The gateway publishes only on `gateway.bind` in `agents.yaml` (default `127.0.0.
 - SSH tunnel from your workstation: `ssh -L 8504:127.0.0.1:8504 you@<vm>` then open <http://localhost:8504>; or
 - Tailscale on the VM: set `gateway.bind` to the VM's tailscale IP and port (for example `100.x.y.z:8504`), run `scripts/gen-compose`, `docker compose up -d gateway`. Restrict access with Tailscale ACLs, since anyone who can reach that port has a shell on every agent.
 
+<!-- <login> -->
+#### Gateway login
+
+The gateway itself publishes no port. `gateway-auth` (Caddy, `images/gateway-auth/`) publishes `gateway.bind` (or `PIWEB_GATEWAY_BIND`) instead and asks for a username and password on every request, WebSocket upgrades included. This replaces the "no login" statement above, and `up -d gateway` in the steps above becomes `up -d gateway gateway-auth`.
+
+Set it up, on a fresh install and when upgrading an existing one (until the password is set, `gateway-auth` refuses to start and the UI is unreachable):
+
+```sh
+sudo scripts/set-gateway-password      # needs a terminal; writes secrets/gateway-auth.env (mode 600, bcrypt hash only)
+sudo scripts/gen-compose
+sudo docker compose up -d              # builds the gateway-auth image on first use
+```
+
+Then open `https://<ip>:<port>` (**https**, on the port from the bind address; with an SSH tunnel, `https://localhost:8504`).
+
+**What it protects.** Anyone who can reach the published port needs the password before anything reaches pi-web. It does not protect against someone on the VM or with the docker socket, does not separate users (one shared login, which gives a shell on every agent), does not rate-limit guesses (use a long, random password), and does not add auth between the gateway and the agents. pi-web's hostname and Origin checks stay on: to open the gateway by DNS name, list it in `gateway.hostnames` (it also goes into the certificate). If the bind address is `0.0.0.0`, set `PIWEB_GATEWAY_NAMES=<ip or name>,...` in `.env` so the certificate covers the address you type.
+
+**Certificate.** Caddy issues it from its own private CA, so browsers warn until you either accept the warning or trust the CA. The CA is kept in the `gateway-auth-data` volume (delete that volume and every device must trust the new one). Copy its certificate to your device:
+
+```sh
+sudo docker cp piweb-gateway-auth:/data/caddy/pki/authorities/local/root.crt piweb-ca.crt
+```
+
+- Linux: `sudo trust anchor piweb-ca.crt` (Arch, Fedora), or copy it to `/usr/local/share/ca-certificates/` and run `sudo update-ca-certificates` (Debian). Chrome and Firefox may also need it imported in their own certificate settings.
+- macOS: open it in Keychain Access and set it to "Always Trust". Windows: install it into "Trusted Root Certification Authorities".
+- iPhone/iPad: send the file to the device, install the profile, then enable it under Settings, General, About, Certificate Trust Settings.
+- Android: Settings, Security, "Install a certificate", "CA certificate".
+
+A device that trusts the CA would accept a certificate for any site signed with its key, and that key lives on the VM. Accepting the browser warning instead avoids this, after you have compared the certificate fingerprint. **[unverified on devices]** In particular, some Safari/iOS versions do not send the password on WebSocket connections; if the page loads but sessions never update on an iPhone, that is the likely cause.
+
+**Behind Tailscale or another TLS terminator.** Set `PIWEB_GATEWAY_TLS=off` in `.env` to serve plain HTTP (still with the login). Only do this when the published address is loopback or a tailnet address, since the password otherwise crosses the network in clear text. The terminator must pass `Host` and `Origin` through unchanged, and the public name must be in `gateway.hostnames`.
+
+**Change the password:** run `sudo scripts/set-gateway-password` again, then `sudo docker compose up -d gateway-auth`. **Remove it:** delete `secrets/gateway-auth.env` and run `sudo docker compose up -d gateway-auth`; the proxy then refuses to start, so the UI is closed rather than open. Browsers remember the password until they are closed.
+<!-- </login> -->
+
 #### Hostnames
 
 The gateway and the agents each run with a restricted hostname policy (`PI_WEB_HOST_ACCESS`, set by `gen-compose`), which protects against DNS rebinding: a request whose `Host` header names an unlisted hostname gets `403`. `localhost` and literal IP addresses are always allowed, so opening the gateway by IP address always works.

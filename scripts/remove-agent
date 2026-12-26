@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Usage: remove-agent <name> [--purge-data]
+set -euo pipefail
+# shellcheck source-path=SCRIPTDIR source=lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+usage() { echo "usage: $0 <name> [--purge-data]" >&2; exit 2; }
+purge=0; pos=()
+for a in "$@"; do
+  case "$a" in
+    --purge-data) purge=1 ;;
+    -*) usage ;;
+    *) pos+=("$a") ;;
+  esac
+done
+[[ ${#pos[@]} -eq 1 ]] || usage
+name="${pos[0]}"
+
+require_yq
+validate_name "$name"
+agent_exists "$name" || die "agent '$name' not found in agents.yaml"
+
+grants="$(NAME="$name" yq -r '.agents[] | select(.name == strenv(NAME)) | .lan_grants[]? | "  - " + .ip + ":" + (.port | tostring) + "  " + (.note // "")' "$AGENTS_YAML")"
+if [[ -n "$grants" ]]; then
+  echo "This agent has LAN grants. Revoke access on the receiving hosts (remove the agent's"
+  echo "ssh public key / allow-list entry):"
+  echo "$grants"
+fi
+
+if [[ $purge -eq 1 ]]; then
+  read -r -p "Type the agent name '$name' to confirm PERMANENT deletion of $AGENTS_ROOT/$name: " answer
+  [[ "$answer" == "$name" ]] || die "confirmation did not match; nothing changed"
+fi
+
+# Stop/remove only this service (never 'down -v').
+if have_docker; then
+  (cd "$ROOT" && docker compose rm -sf "piweb-$name") || warn "docker compose rm failed"
+else
+  warn "docker not available: container piweb-$name was NOT removed; stop it by hand and remove network net-$name"
+fi
+
+NAME="$name" yq -i 'del(.agents[] | select(.name == strenv(NAME)))' "$AGENTS_YAML"
+"$ROOT/scripts/gen-compose"
+
+if have_docker; then
+  docker network disconnect -f "net-$name" piweb-gateway >/dev/null 2>&1 || true
+  docker network rm "net-$name" >/dev/null 2>&1 || warn "could not remove network net-$name (already gone?)"
+fi
+run_firewall_apply
+
+if [[ $purge -eq 1 ]]; then
+  rm -rf "${AGENTS_ROOT:?}/${name:?}"
+  rm -f "${SECRETS_DIR:?}/${name:?}.env"
+  info "purged $AGENTS_ROOT/$name and secrets/$name.env"
+else
+  info "kept data in $AGENTS_ROOT/$name and secrets/$name.env (use --purge-data to delete)"
+fi
+info "agent '$name' removed"

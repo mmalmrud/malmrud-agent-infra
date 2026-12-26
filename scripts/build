@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Build piweb/base, then every images/agent-*/ in order. Tag: $PIWEB_TAG (default YYYY-MM).
+set -euo pipefail
+# shellcheck source-path=SCRIPTDIR source=lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+have_docker || die "docker is required"
+cd "$ROOT"
+pin_tag force
+info "building piweb/base:$PIWEB_TAG"
+docker build -t "piweb/base:$PIWEB_TAG" --build-arg "BASE_TAG=$PIWEB_TAG" images/base
+
+shopt -s nullglob
+for dir in images/agent-*/; do
+  t="$(basename "$dir")"
+  info "building piweb/$t:$PIWEB_TAG"
+  docker build -t "piweb/$t:$PIWEB_TAG" --build-arg "BASE_TAG=$PIWEB_TAG" "$dir"
+done

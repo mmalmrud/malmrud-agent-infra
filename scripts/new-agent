@@ -91,10 +91,28 @@ else
 fi
 run_firewall_apply
 
-gw_bind="$(yq -r '.gateway.bind' "$AGENTS_YAML")"
+# The URL users open. Same precedence as compose: shell environment, then .env, then the default.
+# Only the two named keys are read from .env.
+env_setting() { # env_setting KEY
+  local v
+  if [[ -n "${!1+set}" ]]; then printf '%s' "${!1}"; return; fi
+  [[ -r "$ROOT/.env" ]] || return 0
+  v="$(sed -nE "s/^[[:space:]]*(export[[:space:]]+)?$1[[:space:]]*=[[:space:]]*//p" "$ROOT/.env" | tail -n 1)"
+  case "$v" in
+    \"*) v="${v#\"}"; v="${v%%\"*}" ;;
+    \'*) v="${v#\'}"; v="${v%%\'*}" ;;
+    *) v="${v%%[[:space:]]#*}"; v="${v%"${v##*[![:space:]]}"}" ;;
+  esac
+  printf '%s' "$v"
+}
+gw_bind="$(env_setting PIWEB_GATEWAY_BIND)"
+[[ -n "$gw_bind" ]] || gw_bind="$(yq -r '.gateway.bind' "$AGENTS_YAML")"
+scheme=https
+[[ "$(env_setting PIWEB_GATEWAY_TLS)" != off ]] || scheme=http
+[[ "$gw_bind" != 0.0.0.0:* ]] || gw_bind="<this host's address>:${gw_bind##*:}"
 echo
 echo "Agent '$name' created (IP $ip, network net-$name)."
-echo "  Gateway UI: http://$gw_bind"
+echo "  Gateway UI: $scheme://$gw_bind"
 echo "  Register http://piweb-$name:8504 in the gateway, no token needed."
 # <llm-proxy>
 if ! grep -qsE '^ANTHROPIC_(OAUTH_TOKEN|API_KEY)=.' "$llm_envfile"; then

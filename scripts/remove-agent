@@ -34,17 +34,32 @@ fi
 
 # Stop/remove only this service (never 'down -v').
 if have_docker; then
-  (cd "$ROOT" && docker compose rm -sf "piweb-$name") || warn "docker compose rm failed"
+  (cd "$ROOT" && docker compose rm -sf "piweb-$name") \
+    || { warn "docker compose rm failed"; docker rm -f "piweb-$name" >/dev/null 2>&1 || true; }
 else
-  warn "docker not available: container piweb-$name was NOT removed; stop it by hand and remove network net-$name"
+  warn "docker not available: container piweb-$name was NOT removed; stop it by hand, run: docker compose up -d gateway llm-proxy, then: docker network rm net-$name"
 fi
 
 NAME="$name" yq -i 'del(.agents[] | select(.name == strenv(NAME)))' "$AGENTS_YAML"
 "$ROOT/scripts/gen-compose"
 
 if have_docker; then
-  docker network disconnect -f "net-$name" piweb-gateway >/dev/null 2>&1 || true
-  docker network rm "net-$name" >/dev/null 2>&1 || warn "could not remove network net-$name (already gone?)"
+  # The gateway and llm-proxy are on every agent network. Recreate the ones that exist from the new
+  # compose.yaml, so their config no longer lists net-$name; do not start anything that was not running.
+  for svc in gateway llm-proxy; do
+    if [[ -n "$(cd "$ROOT" && docker compose ps -q --status running "$svc" 2>/dev/null)" ]]; then
+      (cd "$ROOT" && docker compose up -d --no-deps "$svc") || warn "could not recreate $svc"
+    elif [[ -n "$(cd "$ROOT" && docker compose ps -aq "$svc" 2>/dev/null)" ]]; then
+      (cd "$ROOT" && docker compose up --no-start --no-deps "$svc") || warn "could not recreate $svc"
+    fi
+  done
+  if docker network inspect "net-$name" >/dev/null 2>&1; then
+    # Anything still attached (recreate failed, stray container) would block the removal.
+    for c in $(docker network inspect -f '{{range .Containers}}{{.Name}} {{end}}' "net-$name"); do
+      docker network disconnect -f "net-$name" "$c" >/dev/null || warn "could not disconnect $c from net-$name"
+    done
+    docker network rm "net-$name" >/dev/null || warn "could not remove network net-$name; remove it by hand"
+  fi
 fi
 run_firewall_apply
 

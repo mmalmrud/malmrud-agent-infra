@@ -225,7 +225,7 @@ sudo scripts/build                                   # if the type image is not 
 sudo scripts/new-agent proj-foo agent-example --mem 4g --cpus 2
 ```
 
-`new-agent` allocates the next free `172.30.N.0/24` (gateway `.2`, proxy `.3`, agent `.10`), creates `secrets/<name>.env` (for extra env, never the model credential), creates `secrets/llm-proxy.env` if missing, creates the data dirs, adds the agent to `agents.yaml`, regenerates `compose.yaml`, starts the agent, joins the gateway and proxy to the new network and applies the firewall. `--no-up` only edits files. Then register `http://piweb-proj-foo:8504` in the UI. (Open the UI with `https://`, not the `http://` address the script prints.) Commit `agents.yaml` and `compose.yaml` if you track them on a branch (PR it; the VM only deploys `main`).
+`new-agent` allocates the next free `172.30.N.0/24` (gateway `.2`, proxy `.3`, agent `.10`), creates `secrets/<name>.env` (for extra env, never the model credential), creates `secrets/llm-proxy.env` if missing, creates the data dirs, adds the agent to `agents.yaml`, regenerates `compose.yaml`, starts the agent, joins the gateway and proxy to the new network and applies the firewall. `--no-up` only edits files. Then register `http://piweb-proj-foo:8504` in the UI. Commit `agents.yaml` and `compose.yaml` if you track them on a branch (PR it; the VM only deploys `main`).
 
 ### Read
 
@@ -256,12 +256,7 @@ sudo scripts/remove-agent proj-foo                  # removes container and comp
 sudo scripts/remove-agent proj-foo --purge-data     # also deletes both, after you retype the name
 ```
 
-`remove-agent` never runs `docker compose down -v`. It may warn that it could not remove `net-proj-foo`, because `llm-proxy` is still on it. Then run:
-
-```sh
-sudo docker compose up -d                  # recreates llm-proxy without that network
-sudo docker network rm net-proj-foo
-```
+`remove-agent` never runs `docker compose down -v`. It removes the agent's network too: it recreates the gateway (open UI connections are dropped) and `llm-proxy` (requests in flight are cut off) without it.
 
 It also prints any outstanding LAN grants. Clean up by hand:
 

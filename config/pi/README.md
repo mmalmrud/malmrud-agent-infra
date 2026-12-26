@@ -15,12 +15,12 @@ values accept $NAME / ${NAME} env interpolation or a literal), configuration.md
 - `settings.json`: pi settings. Keys used: `defaultProvider`, `defaultModel`,
   `defaultThinkingLevel`. Current Claude ids: `claude-opus-5-5`,
   `claude-sonnet-5-5`, `claude-haiku-5-5`.
-- `models.json` (optional, not present by default): only needed for custom
-  providers or endpoints (Ollama, proxies, ...). Reference API keys by env var
-  name, for example `"apiKey": "$MY_PROVIDER_KEY"`, never the key itself.
-  Built-in providers (Anthropic) need no models.json.
 
-Any `*.json` file placed here is merged into each agent's pi dir.
+Any `*.json` file placed here is merged into each agent's pi dir, except that
+`models.json` must not be added: `scripts/gen-compose` mounts
+`images/llm-proxy/pi-models.json` (which points Anthropic at the credential
+proxy) over it and refuses to run if this directory has one. To add a provider,
+merge it into that file.
 
 ## Override rules
 On every container start, start.sh deep-merges (jq `*`) into
@@ -39,9 +39,15 @@ An invalid runtime file is saved as `<file>.json.bak` and replaced.
 Edit, then `scripts/build` and recreate the agents (restart alone does not pick
 up a new image).
 
-## No secrets here
-These files are committed. API keys go in `secrets/<name>.env` (for example
-`ANTHROPIC_API_KEY`) and are referenced by env var name only.
+## Credentials: none here
+These files are committed. The real model credential
+(`ANTHROPIC_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`) lives only in
+`secrets/llm-proxy.env` and is held by the `llm-proxy` service. Agents get a
+non-secret placeholder, which the proxy swaps for the real credential. Never put
+the model credential in `secrets/<name>.env`, and never run `/login` in an
+agent. Keys for other providers may go in `secrets/<name>.env` (readable by that
+agent) and are referenced by env var name only. See
+[images/llm-proxy/README.md](../../images/llm-proxy/README.md).
 
 ## Failure behaviour
 A runtime file that is not a JSON object is moved to `<file>.json.bak` and rebuilt from the repo

@@ -22,3 +22,18 @@ The user asked for this on 2026-12-26. On resume, the lead continues from here.
 - This PC has 4 CPUs and about 7 GB RAM. Run at most 1–2 pairs, and never run docker builds in parallel.
 - Research first: does pi support sub-agents? Check its extensions, a subagent example, or the SDK. The workflow text must be achievable in pi.
 - Per the global CLAUDE.md, use implementer/reviewer pairs. The ownership map goes in `.claude/team-brief.md`.
+
+## Extra requirements for the 3d agent (user, 2026-12-26)
+- `images/agent-3d/AGENTS.type.md` gets its own **general 3D workflow**, written for weaker models: explicit and step by step. It covers:
+  - best practices;
+  - a main work loop: clarify the requirements and dimensions, model parametrically, export, render, check, then iterate;
+  - mandatory checks before reporting: dimensions against spec, watertight/manifold, wall thickness, overhangs and supports, print-bed fit, tolerances for fits, and units in mm;
+  - the deliverables: source, STL/3MF/STEP and preview renders.
+- Add pi **skills** relevant to the work (once research confirms pi's skill format and location), for example:
+  - build123d modelling patterns;
+  - OpenSCAD patterns;
+  - export and render;
+  - printability checks;
+  - fits and tolerances;
+  - a review checklist for the reviewer role.
+- Anything else the lead judges relevant, such as helper scripts for render and checks and an example part as a smoke test.

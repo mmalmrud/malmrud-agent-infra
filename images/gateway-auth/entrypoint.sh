@@ -28,7 +28,10 @@ ip="${ip%:*}"
 case "$tls" in
   internal)
     sites="https://localhost, https://127.0.0.1"
-    default_sni="${ip:-localhost}" # clients opening an IP address send no SNI
+    # Clients opening an IP address send no SNI. With a wildcard bind, the first extra name is used.
+    first_name="$(printf '%s' "${GATEWAY_NAMES:-}" | tr ',' ' ' | awk '{print $1}')"
+    first_name="${first_name#.}"
+    default_sni="${ip:-${first_name:-localhost}}"
     seen=" localhost 127.0.0.1 "
     for name in $(printf '%s %s' "$ip" "${GATEWAY_NAMES:-}" | tr ',' ' '); do
       printf '%s\n' "$name" | grep -Eqx '\.?[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*' || die "bad name '$name'"

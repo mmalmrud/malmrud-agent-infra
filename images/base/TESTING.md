@@ -45,6 +45,25 @@ From `test-gw`:
 - `POST /api/machines {"name":"t","baseUrl":"http://test-base:8504"}` registers the agent, and
   `GET /api/machines/<id>/health` reports `ok: true, status: online`.
 
+## Phase 2: common tools, skills, start-up defaults
+Image about 1.06 GB on disk. All phase 1 checks were re-run and pass. A throwaway `test-skills` image
+(`FROM piweb/base` plus `COPY type/ /opt/piweb/skills.type/` and `COPY agent/ /opt/piweb/skills.agent/`)
+tested the layering, with a user skill `mine` created in the data volume beforehand.
+
+| Check | Result |
+|---|---|
+| Skill layers | type overrides base `delegate`, agent overrides type `dummy`, `mine` untouched |
+| Skill removed from a layer (recreate on plain base, same data) | `dummy` removed, `delegate` back to base, `mine` kept |
+| pi loads the base skill | pi's `loadSkills` on `/opt/piweb/skills` finds `delegate`, no diagnostics |
+| Git identity | `test (piweb agent)` / `test@users.noreply.github.com`; a changed `user.name` survives recreate |
+| Project | `GET /api/projects` lists `/workspace`; its `/workspaces` endpoint returns `/workspace` |
+| Gateway | no git identity, no `projects.json`; agent registers and reports `online` |
+| Tools | `fd`, `uv` 0.14.0 (incl. `uv venv`), `python3 -m venv`, `file`, `less`, `ps`, `unzip`, `zip`, `patch` |
+| PATH | `~/.local/bin` last, in both plain and login shells |
+
+Not tested (no model calls): sub-sessions actually being spawned, and an agent following the workflow.
+No manual project registration step is needed: `start.sh` writes `projects.json` on an agent's first boot.
+
 ## Fixed while testing
 - With `init: true`, tini is not PID 1 and warned that it could not reap zombies. The entrypoint is now `tini -s`.
 

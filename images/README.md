@@ -12,6 +12,7 @@ Build context for each image is its own directory; base also needs the named con
 - `NODE_VERSION` (default 22.22.2; packages need >= 22.19)
 - `PI_VERSION` (`@earendil-works/pi-coding-agent`, default 1.12.0)
 - `PIWEB_VERSION` (`@jmfederico/pi-web`, default 1.202612.6)
+- `UV_VERSION` (default 0.14.0)
 
 Roll the gateway and all agents from the same pin; mixed pi-web versions are unsupported.
 
@@ -24,6 +25,27 @@ Edit `config/pi/` (see its README) to change models fleet-wide; base bakes it in
 A type overrides by shipping `images/agent-<type>/pi/*.json` COPYed to `/opt/piweb/pi.type/`
 (see `agent-example/`). `start.sh` deep-merges runtime <- base <- type on every start (repo keys win,
 `auth.json` untouched). Logic: `images/base/pi-merge.sh`, test: `tests/pi-merge-test.sh`.
+
+## Skills
+A skill is a directory `<name>/SKILL.md` (pi's skill format). Images ship them in three layers:
+
+| Layer | Path in the image | Shipped by |
+|---|---|---|
+| base | `/opt/piweb/skills/` | `images/base/skills/` |
+| type | `/opt/piweb/skills.type/` | `images/agent-<type>/Dockerfile`: `COPY skills/ /opt/piweb/skills.type/` |
+| agent | `/opt/piweb/skills.agent/` | `agents/<name>/Dockerfile`: `COPY skills/ /opt/piweb/skills.agent/` |
+
+On every start, `start.sh` copies them into `$PI_CODING_AGENT_DIR/skills/` in that order. A later layer
+replaces a same-named skill as a whole. A skill removed from the images is removed on the next start
+(tracked in `skills/.piweb-synced`). Skills created at runtime that no layer provides are left alone;
+a runtime skill with the same name as an image skill is overwritten. The overlay Dockerfile that
+`scripts/build` generates does not copy `skills/` yet, so an overlay needs its own Dockerfile for that.
+
+## Start-up defaults for agents (`AGENT_NAME` set)
+- Git identity `$AGENT_NAME (piweb agent)` / `$AGENT_NAME@users.noreply.github.com` in `/data/home/.gitconfig`,
+  each only if not already set.
+- `/workspace` is registered as a pi-web project when `projects.json` does not exist yet, which pi-web
+  sub-sessions require.
 
 ## Per-agent overlay (`agents/<name>/`)
 An agent in `agents.yaml` may have `agents/<name>/`; everything in it is optional:

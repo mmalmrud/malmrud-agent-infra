@@ -1,5 +1,5 @@
 #!/opt/cad/bin/python3
-"""Render a model to PNG: isometric, top, front and right views in one image."""
+"""Render a model to PNG: isometric, top, front, right and two more angled views in one image."""
 
 import argparse
 import contextlib
@@ -14,7 +14,9 @@ from cadlib import CadError, load_mesh, run_cli  # noqa: E402
 
 EPILOG = """
 Default output: <file without suffix>.png. Views: front looks along +Y, right looks along -X,
-top looks down -Z (+Y is up in the image). Z is up in the model.
+top looks down -Z (+Y is up in the image). Z is up in the model. isometric looks at the front, right and top;
+iso-back at the back, left and top; iso-bottom at the back, right and underside. Sharp edges are drawn as lines, so that
+openings and pockets show in head-on views too.
 --section x cuts the model and keeps the lower half, showing the inside, e.g. --section x or --section z=12.5
 """
 
@@ -24,6 +26,8 @@ VIEWS = [
     ("top", (0, 0, 1), (0, 1, 0)),
     ("front", (0, -1, 0), (0, 0, 1)),
     ("right", (1, 0, 0), (0, 0, 1)),
+    ("iso-back", (-1.0, 1.0, 0.8), (0, 0, 1)),
+    ("iso-bottom", (1.0, 1.0, -0.8), (0, 0, 1)),
 ]
 SECTION_DIRS = {
     "x": ("section", (1.0, -0.35, 0.3), (0, 0, 1)),
@@ -31,6 +35,8 @@ SECTION_DIRS = {
     "z": ("section", (0.35, -0.5, 1.0), (0, 0, 1)),
 }
 FOV = 5.0  # degrees; a long lens is practically a parallel projection
+EDGE_ANGLE = 30.0  # degrees between two faces from which their common edge is drawn
+EDGE_COLOR = (40, 40, 40)
 
 
 @contextlib.contextmanager
@@ -77,7 +83,53 @@ def section(mesh, spec):
     return trimesh.Trimesh(vertices=cut.vert_properties[:, :3], faces=cut.tri_verts), f"section {axis}={pos:.2f}"
 
 
-def render(stl, direction, up, size):
+def draw_edges(image, mesh, position, focal, up):
+    """Draw the sharp edges of the mesh that the camera can see: shading alone hides depth head-on."""
+    import numpy as np
+    from PIL import ImageDraw
+
+    sharp = mesh.face_adjacency_angles > math.radians(EDGE_ANGLE)
+    if not sharp.any():
+        return
+    ends = mesh.vertices[mesh.face_adjacency_edges[sharp]]  # (n, 2, 3)
+    normals = mesh.face_normals[mesh.face_adjacency[sharp]].sum(axis=1)
+    normals /= np.maximum(np.linalg.norm(normals, axis=1), 1e-9)[:, None]
+
+    forward = focal - position
+    forward /= np.linalg.norm(forward)
+    right = np.cross(forward, up)
+    right /= np.linalg.norm(right)
+    top = np.cross(right, forward)
+    size = image.width
+    half = math.tan(math.radians(FOV / 2))
+
+    def project(points):
+        rel = points - position
+        depth = rel @ forward
+        x = (rel @ right) / (depth * half)
+        y = (rel @ top) / (depth * half)
+        return np.column_stack([(1 + x) * size / 2, (1 - y) * size / 2])
+
+    # Cut every edge into pieces of a few pixels; visibility is decided per piece.
+    length = np.linalg.norm(project(ends[:, 1]) - project(ends[:, 0]), axis=1)
+    pieces = np.clip(np.ceil(length / 3.0), 1, 400).astype(int)
+    edge = np.repeat(np.arange(len(ends)), pieces)
+    step = np.arange(len(edge)) - np.repeat(np.cumsum(pieces) - pieces, pieces)
+    vector = ends[edge, 1] - ends[edge, 0]
+    start = ends[edge, 0] + vector * (step / pieces[edge])[:, None]
+    stop = ends[edge, 0] + vector * ((step + 1) / pieces[edge])[:, None]
+    middle = (start + stop) / 2
+    towards = position - middle
+    towards /= np.linalg.norm(towards, axis=1)[:, None]
+    nudge = 1e-4 * mesh.scale  # off the surface, so that a ray does not hit the edge's own faces
+    hidden = mesh.ray.intersects_any(middle + (normals[edge] + towards) * nudge, towards)
+
+    draw = ImageDraw.Draw(image)
+    for a, b in zip(project(start[~hidden]), project(stop[~hidden])):
+        draw.line([tuple(a), tuple(b)], fill=EDGE_COLOR, width=max(1, size // 500))
+
+
+def render(stl, mesh, direction, up, size):
     import f3d
     import numpy as np
     from PIL import Image
@@ -106,7 +158,9 @@ def render(stl, direction, up, size):
     camera.position = tuple(float(v) for v in position)
     with tempfile.NamedTemporaryFile(suffix=".png") as tmp:
         engine.window.render_to_image().save(tmp.name)
-        return Image.open(tmp.name).convert("RGB")
+        image = Image.open(tmp.name).convert("RGB")
+    draw_edges(image, mesh, position, focal, np.array(up, float))
+    return image
 
 
 def main():
@@ -142,7 +196,7 @@ def main():
         stl = Path(tmp) / "model.stl"
         mesh.export(str(stl))
         for name, direction, up in views:
-            image = render(stl, direction, up, args.size)
+            image = render(stl, mesh, direction, up, args.size)
             draw = ImageDraw.Draw(image)
             draw.text((10, 8), name, fill=(0, 0, 0), font=font)
             draw.rectangle([0, 0, args.size - 1, args.size - 1], outline=(180, 180, 180))
@@ -156,11 +210,12 @@ def main():
             print(f"wrote {target}")
         return 0
     bar = args.size // 16
-    sheet = Image.new("RGB", (2 * args.size, 2 * args.size + bar), "white")
+    rows = (len(images) + 1) // 2
+    sheet = Image.new("RGB", (2 * args.size, rows * args.size + bar), "white")
     for index, (_, image) in enumerate(images):
         sheet.paste(image, ((index % 2) * args.size, (index // 2) * args.size))
     caption = f"{Path(args.file).name}   {size_mm}   {note}"
-    ImageDraw.Draw(sheet).text((10, 2 * args.size + bar // 6), caption, fill=(0, 0, 0), font=font)
+    ImageDraw.Draw(sheet).text((10, rows * args.size + bar // 6), caption, fill=(0, 0, 0), font=font)
     sheet.save(out)
     print(f"wrote {out} ({size_mm})")
     return 0

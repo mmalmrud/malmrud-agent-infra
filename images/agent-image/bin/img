@@ -21,6 +21,8 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 WORKFLOW_DIRS = ["/workspace/.agent/comfyui", "/usr/local/share/img/workflows"]
 TIMEOUT = 900
 MAX_BYTES = 80 * 1024 * 1024
+# The credential proxy of the fleet. Fixed: no environment or config override.
+PROXY = "http://llm-proxy:8080"
 # name: (proxy credential variable, what it can do)
 BACKENDS = {
     "openai": ("OPENAI_API_KEY", "generate edit mask"),
@@ -29,11 +31,30 @@ BACKENDS = {
     "replicate": ("REPLICATE_API_TOKEN", "generate edit mask seed"),
     "comfyui": (None, "generate edit mask seed negative"),
 }
-OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 class Fail(Exception):
     pass
+
+
+class NoRedirects(urllib.request.HTTPRedirectHandler):
+    """API calls stay at the proxy: a redirect is returned as its HTTP status."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+class HttpsRedirects(urllib.request.HTTPRedirectHandler):
+    """Downloads of results: every redirect hop must be https."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if urllib.parse.urlsplit(newurl).scheme != "https":
+            raise Fail(f"refusing to follow a redirect to {newurl[:200]!r}: not https")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+API = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirects)
+DOWNLOAD = urllib.request.build_opener(urllib.request.ProxyHandler({}), HttpsRedirects)
 
 
 def warn(msg):
@@ -65,17 +86,13 @@ def load_config():
     return cfg
 
 
-def proxy_url(cfg):
-    return (os.environ.get("IMG_PROXY_URL") or cfg.get("proxy") or "http://llm-proxy:8080").rstrip("/")
-
-
 # --- HTTP ------------------------------------------------------------------
 
-def request(url, data=None, headers=None, method=None, timeout=TIMEOUT):
+def request(url, data=None, headers=None, method=None, timeout=TIMEOUT, opener=API):
     """(status, body bytes). HTTP errors are returned, not raised."""
     req = urllib.request.Request(url, data=data, headers=headers or {}, method=method)
     try:
-        with OPENER.open(req, timeout=timeout) as resp:
+        with opener.open(req, timeout=timeout) as resp:
             body = resp.read(MAX_BYTES + 1)
             status = resp.status
     except urllib.error.HTTPError as e:
@@ -90,7 +107,7 @@ def request(url, data=None, headers=None, method=None, timeout=TIMEOUT):
 
 def configured(cfg, name):
     """The proxy answers 404 for an unlisted path of a configured provider, 403 for any other. No upstream call."""
-    status, _ = request(f"{proxy_url(cfg)}/{name}/_probe", timeout=15)
+    status, _ = request(f"{PROXY}/{name}/_probe", timeout=15)
     return status != 403
 
 
@@ -108,7 +125,7 @@ def call(cfg, name, path, payload=None, data=None, headers=None):
     if payload is not None:
         data = json.dumps(payload).encode()
         headers["Content-Type"] = "application/json"
-    status, body = request(f"{proxy_url(cfg)}/{name}{path}", data=data, headers=headers)
+    status, body = request(f"{PROXY}/{name}{path}", data=data, headers=headers)
     if status >= 300:
         raise Fail(f"{name} answered HTTP {status}: {body[:1500].decode('utf-8', 'replace').strip()}\n  "
                    + hint(name, status))
@@ -154,9 +171,9 @@ def fetch_result(cfg, ref):
         raise Fail(f"unexpected output from the backend: {ref!r}")
     if ref.startswith("data:"):
         return base64.b64decode(ref.split(",", 1)[1])
-    if not (ref.startswith("https://") or ref.startswith(proxy_url(cfg) + "/")):
+    if not (ref.startswith("https://") or ref.startswith(PROXY + "/")):
         raise Fail(f"refusing to download a result from {ref[:200]!r}")
-    status, body = request(ref, headers={"User-Agent": "piweb-img"})
+    status, body = request(ref, headers={"User-Agent": "piweb-img"}, opener=DOWNLOAD)
     if status != 200:
         raise Fail(f"downloading the result failed with HTTP {status}")
     return body
@@ -430,7 +447,7 @@ def run_comfyui(cfg, job):
             raise Fail("the workflow produced no image: it needs a SaveImage node")
         for item in saved:
             query = urllib.parse.urlencode({k: item.get(k, "") for k in ("filename", "subfolder", "type")})
-            status, body = request(f"{proxy_url(cfg)}/comfyui/view?{query}")
+            status, body = request(f"{PROXY}/comfyui/view?{query}")
             if status != 200:
                 raise Fail(f"ComfyUI /view answered HTTP {status}")
             out.append((body, seed))
@@ -501,6 +518,9 @@ def options_of(pairs):
         key, sep, value = pair.partition("=")
         if not sep:
             raise Fail(f"--option needs key=value, got {pair!r}")
+        # Keys end up in request headers (multipart) as they are.
+        if not re.fullmatch(r"[A-Za-z0-9_.:-]+", key):
+            raise Fail(f"--option key {key!r} may only contain letters, digits and _ . : -")
         try:
             out[key] = json.loads(value)
         except ValueError:
@@ -581,7 +601,7 @@ def cmd_backends(cfg, args):
         if not ok:
             print(f"{'':10} to enable: {how_to_configure(name)}")
         elif name == "comfyui":
-            status, _ = request(f"{proxy_url(cfg)}/comfyui/system_stats", timeout=15)
+            status, _ = request(f"{PROXY}/comfyui/system_stats", timeout=15)
             if status != 200:
                 print(f"{'':10} server unreachable (HTTP {status}): {hint(name, status)}")
 

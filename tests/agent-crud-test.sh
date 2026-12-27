@@ -103,4 +103,11 @@ ok_if "url: shell env wins"      test "$(PIWEB_GATEWAY_BIND=192.0.2.6:1 PIWEB_GA
 echo 'PIWEB_GATEWAY_BIND=0.0.0.0:8504' > .env
 ok_if "url: all interfaces"      test "$(url url-d)" = "https://<this host's address>:8504"
 
+# AGENTS_ROOT from .env alone: the data dirs are made there
+printf '%s\n' "AGENTS_ROOT=$t/envroot" > .env
+env -u AGENTS_ROOT scripts/new-agent env-a agent-example --no-up >/dev/null 2>&1
+ok_if "create: AGENTS_ROOT from .env" test -d "$t/envroot/env-a/workspace"
+echo env-a | env -u AGENTS_ROOT scripts/remove-agent env-a --purge-data >/dev/null 2>&1
+ok_if "purge: AGENTS_ROOT from .env" test ! -e "$t/envroot/env-a"
+
 exit "$fail"

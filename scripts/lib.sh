@@ -5,17 +5,29 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 AGENTS_YAML="${AGENTS_YAML:-$ROOT/agents.yaml}"
 COMPOSE_FILE="${COMPOSE_FILE:-$ROOT/compose.yaml}"
 SECRETS_DIR="${SECRETS_DIR:-$ROOT/secrets}"
-# Host data root; each agent gets $AGENTS_ROOT/<name>/{workspace,data}.
+# dotenv_get KEY: the value of KEY in .env (last line wins; quotes and comments as compose reads
+# them), or nothing. Only that key is read; .env is never sourced.
+dotenv_get() {
+  local v
+  [[ -r "$ROOT/.env" ]] || return 0
+  v="$(sed -nE "s/^[[:space:]]*(export[[:space:]]+)?$1[[:space:]]*=[[:space:]]*//p" "$ROOT/.env" | tail -n 1 | tr -d '\r')"
+  case "$v" in
+    \"*) v="${v#\"}"; v="${v%%\"*}" ;;
+    \'*) v="${v#\'}"; v="${v%%\'*}" ;;
+    *) v="${v%%[[:space:]]#*}"; v="${v%"${v##*[![:space:]]}"}" ;;
+  esac
+  printf '%s' "$v"
+}
+
+# Host data root; each agent gets $AGENTS_ROOT/<name>/{workspace,data}. Same precedence as
+# compose (environment, then .env, then the default), in every script.
+AGENTS_ROOT="${AGENTS_ROOT:-$(dotenv_get AGENTS_ROOT)}"
 AGENTS_ROOT="${AGENTS_ROOT:-/srv/agents}"
 # Image tag: environment, then PIWEB_TAG in .env (the tag last built), then the month.
-# build and deploy make new images, so they skip .env. Only that key is read from .env.
+# build and deploy make new images, so they skip .env for the tag.
 case "${0##*/}" in
   build|deploy) ;;
-  *)
-    if [[ -z "${PIWEB_TAG:-}" && -r "$ROOT/.env" ]]; then
-      PIWEB_TAG="$(sed -n 's/^PIWEB_TAG=//p' "$ROOT/.env" | tail -n 1 | tr -d "\"'\r")"
-    fi
-    ;;
+  *) PIWEB_TAG="${PIWEB_TAG:-$(dotenv_get PIWEB_TAG)}" ;;
 esac
 PIWEB_TAG="${PIWEB_TAG:-$(date +%Y-%m)}"
 export AGENTS_ROOT PIWEB_TAG

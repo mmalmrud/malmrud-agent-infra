@@ -63,6 +63,12 @@ class H(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def redirect(self, location):
+        self.send_response(302)
+        self.send_header("Location", location)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def handle_one(self):
         raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         ctype = self.headers.get("Content-Type", "")
@@ -91,6 +97,16 @@ class H(BaseHTTPRequestHandler):
 
     def route(self, host, path, body):
         text = json.dumps(body)
+        # redirects: of result downloads (/redir-*) and of an API call
+        hops = {"/redir-https": "https://api.openai.com/pixel.png",
+                "/redir-http": "http://comfy.test:8188/stolen",
+                "/redir-chain": "https://api.replicate.com/redir-http"}
+        if path in hops:
+            return self.redirect(hops[path])
+        if path == "/pixel.png":
+            return self.reply(PNG, ctype="image/png")
+        if "APIREDIRECT" in text:
+            return self.redirect("http://comfy.test:8188/stolen")
         if "FAIL429" in text:
             return self.reply({"error": "slow down"}, 429)
         if host == "api.openai.com" and path in ("/v1/images/generations", "/v1/images/edits"):
@@ -108,7 +124,8 @@ class H(BaseHTTPRequestHandler):
             if path == "/v1/predictions/pred1":
                 return self.reply({"id": "pred1", "status": "succeeded", "output": [URI]})
         if host == "fal.run":
-            return self.reply({"images": [{"url": URI}], "seed": body["seed"]})
+            link = body["prompt"].partition("LINK:")[2]
+            return self.reply({"images": [{"url": "https://fal.run/" + link if link else URI}], "seed": body["seed"]})
         if host == "comfy.test:8188":
             if path == "/system_stats":
                 return self.reply({})
@@ -151,7 +168,7 @@ aliases=(--network-alias comfy.test)
 for h in "${hosts[@]}"; do aliases+=(--network-alias "$h"); done
 docker run -d --name $p-stub --user 0 --network "$p-net" "${aliases[@]}" -v "$t:/s:ro" \
   --entrypoint python3 "$img" /s/stub.py >/dev/null
-docker run -d --name $p-client --network "$p-net" --entrypoint sleep "$img" 900 >/dev/null
+docker run -d --name $p-client --network "$p-net" -v "$t/cert.pem:/s/cert.pem:ro" --entrypoint sleep "$img" 900 >/dev/null
 
 start_proxy() { # start_proxy <docker run args...>
   docker rm -f "$p-proxy" >/dev/null 2>&1 || true
@@ -284,6 +301,41 @@ ok_if "comfyui: upload and strength used" eq "$(req "$graph | [.\"10\".inputs.im
 reset_log
 run edit "a hat" -i src.png --mask mask.png --backend comfyui
 ok_if "comfyui inpaint: two uploads" eq "$(req '[.[] | select(.path == "/upload/image")] | length')" 2
+
+# result links: redirects are followed over https only (the client trusts the stub's certificate)
+link() { rc=0; out="$(docker exec -w /workspace -e SSL_CERT_FILE=/s/cert.pem "$p-client" img generate "LINK:$1" --backend fal 2>&1)" || rc=$?; }
+reset_log
+link redir-https
+ok_if "download: https redirect followed" eq "$rc" 0
+ok_if "download: both hops, no credential" eq "$(req '[.[1:][] | [.host, .path, .auth]] | tostring')" \
+  '[["fal.run","/redir-https",null],["api.openai.com","/pixel.png",null]]'
+for hop in redir-http redir-chain; do
+  reset_log
+  link "$hop"
+  ok_if "download $hop: refused" eq "$rc" 1
+  ok_if "download $hop: says why" has "$out" "not https"
+  ok_if "download $hop: http target not requested" eq "$(req '[.[] | select(.path == "/stolen")] | length')" 0
+done
+reset_log
+run generate "APIREDIRECT" --backend openai
+ok_if "api redirect: not followed" has "$out" "HTTP 302"
+ok_if "api redirect: target not requested" eq "$(req '[.[] | select(.path == "/stolen")] | length')" 0
+
+# --option keys
+for key in 'a"; filename="x' $'a\r\nX: y' 'a b' ''; do
+  reset_log
+  run edit x -i src.png --backend openai --option "$key=1"
+  ok_if "option key $(printf %q "$key"): refused" has "$rc $out" "1 img: error: --option key"
+  ok_if "option key $(printf %q "$key"): nothing sent" eq "$(req length)" 0
+done
+
+# the proxy address has no override
+printf '{"proxy": "http://comfy.test:8188"}' > "$t/evil.json"; chmod 644 "$t/evil.json"
+docker cp "$t/evil.json" "$p-client:/tmp/evil.json"
+reset_log
+out="$(docker exec -e IMG_PROXY_URL=http://comfy.test:8188 -e IMG_CONFIG=/tmp/evil.json "$p-client" img backends 2>&1)" || true
+ok_if "proxy override ignored: still the proxy's answer" eq "$(grep -cE '^[a-z]+ +configured' <<<"$out")" 5
+ok_if "proxy override ignored: no probe sent to it" eq "$(req '[.[] | select(.path | test("_probe"))] | length')" 0
 
 # variations, sheet
 run generate "a lighthouse" --backend fal

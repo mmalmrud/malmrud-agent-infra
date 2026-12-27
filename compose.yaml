@@ -33,6 +33,8 @@ services:
         ipv4_address: 172.30.2.2
       net-cad:
         ipv4_address: 172.30.3.2
+      net-image:
+        ipv4_address: 172.30.1.2
 
   gateway-auth:
     build: ./images/gateway-auth
@@ -152,6 +154,50 @@ services:
       net-cad:
         ipv4_address: 172.30.3.10
 
+  piweb-image:
+    image: piweb/agent-image:${PIWEB_TAG}
+    container_name: piweb-image
+    init: true
+    restart: unless-stopped
+    user: "1000:1000"
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      PI_WEB_HOST: "0.0.0.0"
+      PI_WEB_PORT: "8504"
+      PI_WEB_HOST_ACCESS: '{"mode":"restricted","hosts":["piweb-image"]}'
+      PI_WEB_DATA_DIR: "/data/pi-web"
+      HOME: "/data/home"
+      XDG_CONFIG_HOME: "/data/config"
+      PI_CODING_AGENT_DIR: "/data/home/.pi/agent"
+      AGENT_NAME: "image"
+      AGENT_TYPE: "agent-image"
+      INFRA_REPO: "mmalmrud/malmrud-agent-infra"
+      ANTHROPIC_OAUTH_TOKEN: "sk-ant-oat01-piweb-placeholder"
+      ANTHROPIC_API_KEY: ""
+      ANTHROPIC_BASE_URL: "http://llm-proxy:8080/anthropic"
+      ANTHROPIC_AUTH_TOKEN: ""
+      PIWEB_MODELS_SHA: "429fe99ea9a39a1f"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8504/api/pi-web/runtime"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    pids_limit: 512
+    mem_limit: 2g
+    cpus: 2
+    env_file:
+      - secrets/image.env
+      - secrets/github-app.env
+    volumes:
+      - ${AGENTS_ROOT:-/srv/agents}/image/workspace:/workspace
+      - ${AGENTS_ROOT:-/srv/agents}/image/data:/data
+      - ./secrets/github-app.pem:/run/secrets/github-app.pem:ro
+      - ./config/llm-proxy/pi-models.json:/opt/piweb/pi/models.json:ro
+    networks:
+      net-image:
+        ipv4_address: 172.30.1.10
+
   # Credential proxy: swaps the agents' placeholders for the real credentials. No published port.
   llm-proxy:
     image: piweb/llm-proxy:${PIWEB_TAG}
@@ -167,7 +213,7 @@ services:
     pids_limit: 64
     mem_limit: 128m
     environment:
-      PIWEB_PROVIDERS_SHA: "cc893a4df8034e6b"
+      PIWEB_PROVIDERS_SHA: "56bd13c49b78e921"
     volumes:
       - ./config/llm-proxy/providers.conf:/etc/llm-proxy/providers.conf:ro
     env_file:
@@ -180,6 +226,8 @@ services:
         ipv4_address: 172.30.2.3
       net-cad:
         ipv4_address: 172.30.3.3
+      net-image:
+        ipv4_address: 172.30.1.3
 
 networks:
   net-gateway:
@@ -200,6 +248,12 @@ networks:
     ipam:
       config:
         - subnet: 172.30.3.0/24
+  net-image:
+    name: net-image
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.1.0/24
 
 volumes:
   gateway-auth-data:
